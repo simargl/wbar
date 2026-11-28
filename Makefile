@@ -1,0 +1,52 @@
+# Simple Makefile for wbar. Needs g++, make, pkg-config, libx11 and imlib2 (dev packages).
+
+CXX      ?= g++
+CXXFLAGS ?= -O2 -Wall
+PKG_CONFIG ?= pkg-config
+
+PREFIX    ?= /usr/local
+BINDIR    ?= $(PREFIX)/bin
+VERSION   ?= dev
+# wbar.cfg is copied from here to ~/.wbar on first run
+CONFIGDIR ?= $(PREFIX)/share/wbar
+# wbar looks for $(PIXMAPDIR)/wbar/questionmark.png
+PIXMAPDIR ?= /usr/share/pixmaps
+
+PKGS = x11 imlib2
+
+DEFS = -DPACKAGE_NAME='"wbar"' \
+       -DVERSION='"$(VERSION)"' \
+       -DDEFAULT_ARGV='"--pos bottom"' \
+       -DDEFAULT_CONFIGDIR='"$(CONFIGDIR)"' \
+       -DPIXMAPDIR='"$(PIXMAPDIR)"'
+
+SRCS = $(wildcard src/*.cc)
+OBJS = $(SRCS:.cc=.o)
+DEPS = $(OBJS:.o=.d)
+
+ALL_CXXFLAGS = $(CXXFLAGS) $(DEFS) -Isrc $(shell $(PKG_CONFIG) --cflags $(PKGS)) -MMD -MP
+LIBS = $(shell $(PKG_CONFIG) --libs $(PKGS))
+
+all: wbar
+
+wbar: $(OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LIBS)
+
+%.o: %.cc
+	$(CXX) $(CPPFLAGS) $(ALL_CXXFLAGS) -c -o $@ $<
+
+clean:
+	$(RM) wbar $(OBJS) $(DEPS)
+
+# default config goes to CONFIGDIR; ~/.wbar is never touched
+install: wbar
+	install -Dm755 wbar $(DESTDIR)$(BINDIR)/wbar
+	install -Dm644 data/wbar.cfg $(DESTDIR)$(CONFIGDIR)/wbar.cfg
+	install -Dm644 data/dock-glass.png $(DESTDIR)$(PIXMAPDIR)/wbar/dock-glass.png
+
+uninstall:
+	$(RM) $(DESTDIR)$(BINDIR)/wbar $(DESTDIR)$(CONFIGDIR)/wbar.cfg $(DESTDIR)$(PIXMAPDIR)/wbar/dock-glass.png
+
+.PHONY: all clean install uninstall
+
+-include $(DEPS)
