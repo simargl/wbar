@@ -711,6 +711,30 @@ unsigned long Bar::iconWinId(int i_num)
     return icons[i_num]->wid;
 }
 
+void Bar::reserveSpace()
+{
+    int w = (orientation == 0)? window->w : window->h;
+    int h = (orientation == 0)? window->h : window->w;
+    int sw = window->screenWidth(), sh = window->screenHeight();
+
+    /* the whole window is reserved, including the room icons zoom into:
+     * it is painted with wallpaper and would otherwise hide other windows */
+    if (orientation == 0)
+    {
+        if (position == 2 || position == 8 || position == 9)
+            window->setStrut(2, window->y + h, window->x, window->x + w - 1);
+        else if (position == 1 || position == 6 || position == 7)
+            window->setStrut(3, sh - window->y, window->x, window->x + w - 1);
+    }
+    else
+    {
+        if (position == 3 || position == 7 || position == 9)
+            window->setStrut(0, window->x + w, window->y, window->y + h - 1);
+        else if (position == 4 || position == 6 || position == 8)
+            window->setStrut(1, sw - window->x, window->y, window->y + h - 1);
+    }
+}
+
 int Bar::iconsShown()
 {
     return (int)icons.size();

@@ -80,36 +80,68 @@ void XWin::unMapWindow()
     XUnmapWindow(display, window);
 }
 
-bool XWin::nextEvent(XEvent *ev)
+bool XWin::nextEvent(XEvent *ev, int timeout_ms)
 {
-
-
-    int qlen;
-
-    do
+    while (true)
     {
-        /* queue length is relate to my only window */
-        if ((qlen = XQLength(display)))
+        while (!XPending(display))
         {
-    	    if (XCheckTypedEvent(display, ClientMessage, ev) == True)
-    	    {
-    		if ((Atom)ev->xclient.data.l[0] == delWindow)
-    		    exit (0);
-    		else 
-    		    continue;
-    	    }
-            if (XCheckMaskEvent(display, eventMask, ev) == False)
-            {
-                /* process events we're not waiting for */
-                XSync(display, True);
+            int fd = ConnectionNumber(display);
+            fd_set fds;
+            FD_ZERO(&fds);
+            FD_SET(fd, &fds);
+
+            struct timeval tv;
+            tv.tv_sec = timeout_ms / 1000;
+            tv.tv_usec = (timeout_ms % 1000) * 1000;
+
+            /* a signal (a finished child) also ends a timed wait */
+            if (select(fd + 1, &fds, NULL, NULL, timeout_ms < 0 ? NULL : &tv) <= 0
+                    && timeout_ms >= 0)
+                return false;
+        }
+
+        XNextEvent(display, ev);
+
+        if (ev->type == ClientMessage)
+        {
+            if ((Atom)ev->xclient.data.l[0] == delWindow)
+                exit (0);
+            continue;
+        }
+
+        /* only the newest of a run of pointer motions matters; nothing else
+         * is dropped, or the taskbar would miss window changes */
+        if (ev->type == MotionNotify && XPending(display))
+        {
+            XEvent next;
+            XPeekEvent(display, &next);
+            if (next.type == MotionNotify)
                 continue;
-            }
-        } else
-            XMaskEvent(display, eventMask, ev);
+        }
+        return true;
     }
-    while ((ev->type == MotionNotify || ev->type == PropertyNotify || 
-	    ev->type == ClientMessage) && qlen > 0);
-    return true;
+}
+
+void XWin::setAbove()
+{
+    Atom a = XInternAtom(display, "_NET_WM_STATE", False);
+    Atom prop = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+    XChangeProperty(display, window, a, XA_ATOM, 32, PropModeAppend, (unsigned char *) &prop, 1);
+}
+
+/* ask the window manager to keep other windows out of the panel's strip */
+void XWin::setStrut(int edge, int size, int start, int end)
+{
+    long strut[12] = { 0 };
+    strut[edge] = size;
+    strut[4 + 2*edge] = start;
+    strut[5 + 2*edge] = end;
+
+    XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STRUT_PARTIAL", False),
+            XA_CARDINAL, 32, PropModeReplace, (unsigned char *) strut, 12);
+    XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STRUT", False),
+            XA_CARDINAL, 32, PropModeReplace, (unsigned char *) strut, 4);
 }
 
 void XWin::setName(char *name)
@@ -416,9 +448,12 @@ void XWin::selectWindowInput(unsigned long winid)
     XSelectInput(display, (Window) winid, PropertyChangeMask);
 }
 
+/* drop repeated leave notifications only */
 void XWin::flushAll()
 {
-    XSync(display,True);
+    XEvent ev;
+    XSync(display, False);
+    while (XCheckTypedWindowEvent(display, window, LeaveNotify, &ev));
 }
 
 unsigned char *repack64 (unsigned char* repack_data, long repack_sz) {

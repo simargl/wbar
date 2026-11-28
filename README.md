@@ -9,6 +9,7 @@ This is a trimmed and fixed version of [wbar](http://code.google.com/p/wbar/): o
 - Removed the GTK configuration tool (`wbar-config`)
 - Replaced autotools with a single Makefile
 - Added a glass-style dock: blurred wallpaper behind a rounded panel whose ends don't stretch
+- Added a panel mode and a clock
 - Fixed crashes, memory errors and taskbar bugs
 
 ## Requirements
@@ -33,7 +34,7 @@ wbar
 |---|---|
 | `wbar` | `/usr/local/bin/` |
 | `data/wbar.cfg` | `/usr/local/share/wbar/` |
-| `data/dock-glass.png` | `/usr/share/pixmaps/wbar/` |
+| `data/dock-glass.png`, `data/questionmark.png` | `/usr/share/pixmaps/wbar/` |
 
 `PREFIX`, `BINDIR`, `CONFIGDIR`, `PIXMAPDIR` and `DESTDIR` can be overridden. Run `make clean` before building with different paths. To remove the installed files, run `sudo make uninstall` with the same settings.
 
@@ -47,7 +48,7 @@ The **first entry** sets up the bar:
 
 ```
 i: /usr/share/pixmaps/wbar/dock-glass.png
-c: wbar --above-desk --pos top --isize 48 --idist 3 --nanim 3 --zoomf 1.5
+c: wbar --panel --taskbar --clock --grow --pos top --isize 48 --idist 3 --nanim 3 --zoomf 1.5
 t: /usr/share/fonts/TTF/Inter/Inter-Medium/10
 ```
 
@@ -83,7 +84,9 @@ The default config uses paths and commands that may not exist on your system, in
 | `--vbar` | Vertical bar | |
 | `--grow` | Invert the direction icons grow | |
 | `--above-desk` | Run above a desktop application such as xfdesktop | |
-| `--taskbar` | Show open windows in the bar | |
+| `--taskbar` | Show open windows after the launchers | |
+| `--panel` | Stay above other windows and reserve screen space | |
+| `--clock` | Show a clock as the last item | |
 | `--bpress` | Press effect on click | |
 | `--dblclk MS` | Require a double click within MS milliseconds | single click |
 | `--noreload` | Disable reload on right click | |
@@ -111,7 +114,10 @@ Options given on the command line replace the whole `c:` line of the first entry
 - Labels are drawn over the icons, not above them.
 - The blur applies to the wallpaper only, not to windows behind the bar.
 - If the wallpaper can't be read, the background may look wrong.
-- `--taskbar` uses `/usr/share/pixmaps/wbar/questionmark.png` for windows without an icon. That image is not included.
+- `--taskbar` and `--panel` need a window manager that supports EWMH.
+- The bar does not shrink when many windows are open, so it can grow wider than the screen.
+- `--panel` assumes a single monitor. On a top panel, add `--grow` so icons zoom downward.
+- `--clock` needs a label font in the first `t:` line.
 
 ## Project layout
 

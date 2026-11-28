@@ -23,6 +23,8 @@ static struct option long_options[] =
     {"noreload", 0, 0, 0 },
     {"taskbar", 0, 0, 0 },
     {"rsize", 1, 0, 0 },
+    {"panel", 0, 0, 0 },
+    {"clock", 0, 0, 0 },
     {"help", 0, 0, OptParser::HELP},
     {"version", 0, 0, OptParser::VERS},
     {0, 0, 0, 0}

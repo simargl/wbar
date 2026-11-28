@@ -95,6 +95,9 @@ public:
     std::string iconCommand(int i_num);
     unsigned long iconWinId(int i_num);
     int iconsShown();
+    bool hovered() const { return focused; }
+    /* panel mode: reserve the screen edge the bar sits on */
+    void reserveSpace();
 
     /* Focus & unfocus events */
     void refresh(int mouse_x = -1);

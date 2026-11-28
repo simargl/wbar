@@ -1,6 +1,9 @@
 #include "SuperBar.h"
 #include "SuperIcon.h"
 #include <stdlib.h>
+#include <stdio.h>
+#include <time.h>
+#include <vector>
 #include <iostream>
 #include "i18n.h"
 
@@ -21,6 +24,7 @@ SuperBar::SuperBar(XWin *win, string barImg, string barFont, int iSize, int iDis
     /* an unknown --filter value would leave no image to draw */
     if( this->filtSel < 0 || this->filtSel > 3 ) this->filtSel = 0;
 
+    fontSpec = barFont;
     initFilters();
 
     /* Text Printing */
@@ -159,6 +163,88 @@ void SuperBar::addIcon(string path, string comm, string txt, unsigned long winid
 
 }
 /*}}}*/
+
+static std::string timeText(const char *format){
+    char text[64] = "";
+    time_t now = time(NULL);
+    strftime(text, sizeof(text), format, localtime(&now));
+    return text;
+}
+
+void SuperBar::addClock(int refl_size){
+    std::string hour = timeText("%H:%M"), day = timeText("%a %d");
+    clockShown = hour;
+
+    std::string face = fontSpec.substr(0, fontSpec.rfind('/'));
+    int side = icon_size, hw = 0, hh = 0, dw = 0, dh = 0;
+    _font big = NULL, small = NULL;
+    char name[1024];
+
+    /* the largest size at which the time fits inside the tile */
+    for(int pt = side/3; pt >= 5; pt--){
+	snprintf(name, sizeof(name), "%s/%d", face.c_str(), pt);
+	if( !(big = LOAD_FONT(name)) ) break;
+	USE_FONT(big);
+	imlib_get_text_size(hour.c_str(), &hw, &hh);
+	if( hw <= side - 6 ) break;
+	FREE_FONT(big);
+	big = NULL;
+    }
+    if( !big ){
+	std::cout << _("Problem load font file.") << " " << fontSpec << std::endl;
+	return;
+    }
+    snprintf(name, sizeof(name), "%s/%d", face.c_str(), side/6 > 5 ? side/6 : 5);
+    small = LOAD_FONT(name);
+
+    /* dark rounded tile with the time and date */
+    _image tile = CREATE_IMAGE(side, side);
+    USE_IMAGE(tile);
+    IMAGE_ENABLE_ALPHA(1);
+    SET_BLEND(0);
+    imlib_context_set_color(30, 30, 36, 255);
+    imlib_image_fill_rectangle(0, 0, side, side);
+    SET_BLEND(1);
+    imlib_context_set_color(255, 255, 255, 255);
+
+    if( small ){
+	USE_FONT(small);
+	imlib_get_text_size(day.c_str(), &dw, &dh);
+    }
+    int top = (side - hh - dh)/2;
+    USE_FONT(big);
+    imlib_text_draw((side - hw)/2, top, hour.c_str());
+    if( small ){
+	USE_FONT(small);
+	imlib_text_draw((side - dw)/2, top + hh, day.c_str());
+    }
+
+    DATA32 *pixels = imlib_image_get_data();
+    std::vector<DATA32> data(pixels, pixels + side*side);
+    imlib_image_put_back_data(pixels);
+    FREE_IMAGE(tile);
+    FREE_FONT(big);
+    if( small ) FREE_FONT(small);
+
+    /* cut the corners */
+    float r = 0.22f * side;
+    for(int j = 0; j < side; j++)
+	for(int i = 0; i < side; i++){
+	    float cx = i < r ? r - i - 0.5f : (i > side - r ? i + 0.5f - (side - r) : 0);
+	    float cy = j < r ? r - j - 0.5f : (j > side - r ? j + 0.5f - (side - r) : 0);
+	    if( cx*cx + cy*cy > r*r ) data[j*side + i] = 0;
+	}
+
+    if( font ) USE_FONT(font);
+    addIcon("", "", timeText("%A %d %B"), 0, (unsigned char*)&data[0], side, side, refl_size);
+}
+
+bool SuperBar::updateClock(int refl_size){
+    if( clockShown.empty() || timeText("%H:%M") == clockShown ) return false;
+    removeIcon(); /* the clock is always last */
+    addClock(refl_size);
+    return true;
+}
 
 void SuperBar::removeIcon(){
     if(icons.empty()) return;

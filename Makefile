@@ -43,9 +43,10 @@ install: wbar
 	install -Dm755 wbar $(DESTDIR)$(BINDIR)/wbar
 	install -Dm644 data/wbar.cfg $(DESTDIR)$(CONFIGDIR)/wbar.cfg
 	install -Dm644 data/dock-glass.png $(DESTDIR)$(PIXMAPDIR)/wbar/dock-glass.png
+	install -Dm644 data/questionmark.png $(DESTDIR)$(PIXMAPDIR)/wbar/questionmark.png
 
 uninstall:
-	$(RM) $(DESTDIR)$(BINDIR)/wbar $(DESTDIR)$(CONFIGDIR)/wbar.cfg $(DESTDIR)$(PIXMAPDIR)/wbar/dock-glass.png
+	$(RM) $(DESTDIR)$(BINDIR)/wbar $(DESTDIR)$(CONFIGDIR)/wbar.cfg $(DESTDIR)$(PIXMAPDIR)/wbar/dock-glass.png $(DESTDIR)$(PIXMAPDIR)/wbar/questionmark.png
 
 .PHONY: all clean install uninstall
 

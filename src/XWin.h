@@ -37,7 +37,11 @@ public:
     void unMapWindow();
     void lowerWindow();
     void raiseWindow();
-    bool nextEvent(XEvent *ev);
+    /* false if timeout_ms passed without an event; -1 waits for ever */
+    bool nextEvent(XEvent *ev, int timeout_ms = -1);
+    void setAbove();
+    /* edge: 0 left, 1 right, 2 top, 3 bottom */
+    void setStrut(int edge, int size, int start, int end);
     void setName(char *name);
 
     int screenWidth() const;

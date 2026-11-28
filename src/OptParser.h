@@ -31,6 +31,8 @@ class OptParser
 	    NORELOAD,
 	    TASKBAR,
 	    RSIZE,
+	    PANEL,
+	    CLOCK,
 	    HELP = 'h',
 	    VERS = 'v'
 	};

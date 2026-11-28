@@ -9,6 +9,8 @@ class SuperBar : public Bar{
 	Imlib_Filter colorFilter;
 	Imlib_Filter fAlfaUnfocus;
 	_font font;
+	std::string fontSpec;
+	std::string clockShown;
 
 	int drawfont;
 
@@ -46,6 +48,11 @@ class SuperBar : public Bar{
 		unsigned long winid, unsigned char *icondata, int iw, int ih,
 		int refl_size);
 	void removeIcon();
+
+	/* a clock drawn as the last icon of the bar */
+	void addClock(int refl_size);
+	/* redraw it if the minute changed; true if it did */
+	bool updateClock(int refl_size);
 };
 
 
