@@ -14,13 +14,12 @@
 #include "ImgWrap.h"
 #include "OptParser.h"
 #include "SuperBar.h"
+#include "Panel.h"
 #include "Config.h"
 #include "Utils.h"
 #include "i18n.h"
 
 static unsigned int taskbar;
-static unsigned int panel;
-static unsigned int clockOn;
 static std::list<App *> list; /* first entry: bar settings, rest: launchers */
 static App *p;
 
@@ -151,28 +150,55 @@ int main(int argc, char **argv)
             std::cout << "   --filter i         " << _("color filter (0: none 1: hovered 2: others, 3: all)") << std::endl;
             std::cout << "   --fc  0xAARRGGBB   " << _("filter color (default green 0xff00c800)") << std::endl;
             std::cout << "   --nanim  i         " << _("number of animated icons: 1, 3, 5, 7, 9, ...") << std::endl;
-            std::cout << "   --panel            " << _("stay on top and reserve screen space") << std::endl;
-            std::cout << "   --clock            " << _("show a clock after the icons") << std::endl;
+            std::cout << "   --panel            " << _("full width panel; these only apply to it:") << std::endl;
+            std::cout << "     --clock          " << _("show a clock at the right end") << std::endl;
+            std::cout << "     --autohide       " << _("hide the panel until the pointer touches the edge") << std::endl;
+            std::cout << "     --pad i          " << _("room above and below the icons") << std::endl;
+            std::cout << "     --width i        " << _("panel width in percent of the screen") << std::endl;
+            std::cout << "     --bg 0xAARRGGBB  " << _("panel color and opacity") << std::endl;
             std::cout << "   --nofont           " << _("if set disables font rendering") << std::endl;
 
             std::cout << _("View man(1).") << std::endl;
             return 0;
         }
 
-        /* window configuration */
-        panel = optparser.isSet(OptParser::PANEL)?1:0;
-        clockOn = optparser.isSet(OptParser::CLOCK)?1:0;
+        /* the panel has its own window and drawing code */
+        if (optparser.isSet(OptParser::PANEL))
+        {
+            PanelOptions po;
+            if (optparser.isSet(OptParser::ISIZE))
+                po.iconSize = atoi(optparser.getArg(OptParser::ISIZE).c_str());
+            if (optparser.isSet(OptParser::PAD))
+                po.pad = atoi(optparser.getArg(OptParser::PAD).c_str());
+            if (optparser.isSet(OptParser::IDIST))
+                po.spacing = atoi(optparser.getArg(OptParser::IDIST).c_str());
+            if (optparser.isSet(OptParser::ZOOMF))
+                po.zoom = atof(optparser.getArg(OptParser::ZOOMF).c_str());
+            if (optparser.isSet(OptParser::WIDTH))
+                po.widthPercent = atoi(optparser.getArg(OptParser::WIDTH).c_str());
+            if (optparser.isSet(OptParser::BG))
+                po.background = strtoul(optparser.getArg(OptParser::BG).c_str(), NULL, 16);
+            po.top = optparser.getArg(OptParser::POS) == "top";
+            po.taskbar = optparser.isSet(OptParser::TASKBAR);
+            po.clock = optparser.isSet(OptParser::CLOCK);
+            po.autohide = optparser.isSet(OptParser::AUTOHIDE);
+            po.reload = !optparser.isSet(OptParser::NORELOAD);
+            po.font = p->getTitle();
+            po.configFile = config.getFile();
 
-        if (optparser.isSet(OptParser::ABOVE_DESK) || panel)
+            Panel thePanel(po, list, &startArgv[0]);
+            thePanel.run();
+            return 0;
+        }
+
+        /* window configuration */
+        if (optparser.isSet(OptParser::ABOVE_DESK))
         {
             barwin.setDockWindow();
             barwin.skipTaskNPager();
             barwin.noDecorations();
             barwin.setSticky();
-            if (panel)
-                barwin.setAbove();
-            else
-                barwin.bottomLayer();
+            barwin.bottomLayer();
         }
         else
         {
@@ -225,15 +251,7 @@ int main(int argc, char **argv)
         mapIcons();
 
         /* Show the Bar */
-        if (panel)
-        {
-            /* position and strut first, so the manager sees them at mapping */
-            barra->setPosition(optparser.getArg(OptParser::POS));
-            barra->reserveSpace();
-            barwin.mapWindow();
-            barra->setPosition(optparser.getArg(OptParser::POS));
-        }
-        else if (optparser.isSet(OptParser::ABOVE_DESK))
+        if (optparser.isSet(OptParser::ABOVE_DESK))
         {
             barwin.mapWindow();
             barra->setPosition(optparser.getArg(OptParser::POS));
@@ -243,21 +261,13 @@ int main(int argc, char **argv)
             barra->setPosition(optparser.getArg(OptParser::POS));
             barwin.mapWindow();
         }
-        if (!panel)
-            barwin.lowerWindow();
+        barwin.lowerWindow();
         barra->refresh();
 
         /* Event Loop */
         while (true)
         {
-            bool gotEvent = barwin.nextEvent(&ev, clockOn ? 1000 : -1);
-
-            /* not while hovered: the zoomed icons would jump */
-            if (clockOn && !barra->hovered() && barra->updateClock(refl_size))
-                barra->refreshUnfocused();
-
-            if (!gotEvent)
-                continue;
+            barwin.nextEvent(&ev);
             switch (ev.type)
             {
 
@@ -268,8 +278,7 @@ int main(int argc, char **argv)
                 /* Button Press */
             case ButtonPress:
             //KDE won't honor stacking order and dock property. Lower explicitly
-                if (!panel) barwin.lowerWindow();
-
+            barwin.lowerWindow();
                 switch (ev.xbutton.button)
                 {
                 case 1:
@@ -389,8 +398,6 @@ int main(int argc, char **argv)
                 if (taskbar && (atom == "_NET_WM_ICON" || atom == "_NET_CLIENT_LIST"))
                 {
                     mapIcons();
-                    if (panel)
-                        barra->reserveSpace();
                     /* the buffer is new, so the whole bar must be redrawn; a
                      * property event carries no pointer position */
                     barra->refreshUnfocused();
@@ -516,9 +523,6 @@ void mapIcons()
         (void) XSetErrorHandler(oldXHandler);
         XFree(clients);
     }
-
-    if (clockOn)
-        barra->addClock(refl_size);
 
     barra->scale();
 }

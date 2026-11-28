@@ -33,6 +33,10 @@ class OptParser
 	    RSIZE,
 	    PANEL,
 	    CLOCK,
+	    AUTOHIDE,
+	    PAD,
+	    BG,
+	    WIDTH,
 	    HELP = 'h',
 	    VERS = 'v'
 	};

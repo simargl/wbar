@@ -80,27 +80,10 @@ void XWin::unMapWindow()
     XUnmapWindow(display, window);
 }
 
-bool XWin::nextEvent(XEvent *ev, int timeout_ms)
+bool XWin::nextEvent(XEvent *ev)
 {
     while (true)
     {
-        while (!XPending(display))
-        {
-            int fd = ConnectionNumber(display);
-            fd_set fds;
-            FD_ZERO(&fds);
-            FD_SET(fd, &fds);
-
-            struct timeval tv;
-            tv.tv_sec = timeout_ms / 1000;
-            tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-            /* a signal (a finished child) also ends a timed wait */
-            if (select(fd + 1, &fds, NULL, NULL, timeout_ms < 0 ? NULL : &tv) <= 0
-                    && timeout_ms >= 0)
-                return false;
-        }
-
         XNextEvent(display, ev);
 
         if (ev->type == ClientMessage)
@@ -121,27 +104,6 @@ bool XWin::nextEvent(XEvent *ev, int timeout_ms)
         }
         return true;
     }
-}
-
-void XWin::setAbove()
-{
-    Atom a = XInternAtom(display, "_NET_WM_STATE", False);
-    Atom prop = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
-    XChangeProperty(display, window, a, XA_ATOM, 32, PropModeAppend, (unsigned char *) &prop, 1);
-}
-
-/* ask the window manager to keep other windows out of the panel's strip */
-void XWin::setStrut(int edge, int size, int start, int end)
-{
-    long strut[12] = { 0 };
-    strut[edge] = size;
-    strut[4 + 2*edge] = start;
-    strut[5 + 2*edge] = end;
-
-    XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STRUT_PARTIAL", False),
-            XA_CARDINAL, 32, PropModeReplace, (unsigned char *) strut, 12);
-    XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STRUT", False),
-            XA_CARDINAL, 32, PropModeReplace, (unsigned char *) strut, 4);
 }
 
 void XWin::setName(char *name)

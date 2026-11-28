@@ -25,6 +25,10 @@ static struct option long_options[] =
     {"rsize", 1, 0, 0 },
     {"panel", 0, 0, 0 },
     {"clock", 0, 0, 0 },
+    {"autohide", 0, 0, 0 },
+    {"pad", 1, 0, 0 },
+    {"bg", 1, 0, 0 },
+    {"width", 1, 0, 0 },
     {"help", 0, 0, OptParser::HELP},
     {"version", 0, 0, OptParser::VERS},
     {0, 0, 0, 0}

@@ -1,6 +1,6 @@
 # wbar
 
-A light, fast launch bar for X11 with zooming icons, here with a glass-style dock theme.
+A light, fast launch bar for X11. It runs as a panel with a taskbar and clock, or as a dock with zooming icons.
 
 This is a trimmed and fixed version of [wbar](http://code.google.com/p/wbar/): only the bar itself, built with a plain Makefile. There is no GTK dependency and no autotools.
 
@@ -9,7 +9,7 @@ This is a trimmed and fixed version of [wbar](http://code.google.com/p/wbar/): o
 - Removed the GTK configuration tool (`wbar-config`)
 - Replaced autotools with a single Makefile
 - Added a glass-style dock: blurred wallpaper behind a rounded panel whose ends don't stretch
-- Added a panel mode and a clock
+- Added a panel mode with taskbar, clock, drag reordering, right-click menus and optional autohide
 - Fixed crashes, memory errors and taskbar bugs
 
 ## Requirements
@@ -48,7 +48,7 @@ The **first entry** sets up the bar:
 
 ```
 i: /usr/share/pixmaps/wbar/dock-glass.png
-c: wbar --panel --taskbar --clock --grow --pos top --isize 48 --idist 3 --nanim 3 --zoomf 1.5
+c: wbar --panel --width 70 --taskbar --clock --isize 36 --pad 8 --idist 6
 t: /usr/share/fonts/TTF/Inter/Inter-Medium/10
 ```
 
@@ -68,7 +68,7 @@ t: Terminal
 - `c:` command to run
 - `t:` label
 
-The default config uses paths and commands that may not exist on your system, including the Inter font and the `system-*` launchers. Edit them to match.
+The default config uses paths and commands that may not exist on your system, including `dlauncher`, the Inter font and the `system-*` launchers. Edit them to match.
 
 ## Options
 
@@ -85,8 +85,6 @@ The default config uses paths and commands that may not exist on your system, in
 | `--grow` | Invert the direction icons grow | |
 | `--above-desk` | Run above a desktop application such as xfdesktop | |
 | `--taskbar` | Show open windows after the launchers | |
-| `--panel` | Stay above other windows and reserve screen space | |
-| `--clock` | Show a clock as the last item | |
 | `--bpress` | Press effect on click | |
 | `--dblclk MS` | Require a double click within MS milliseconds | single click |
 | `--noreload` | Disable reload on right click | |
@@ -99,25 +97,56 @@ The default config uses paths and commands that may not exist on your system, in
 | `--config FILE` | Use another config file | `~/.wbar` |
 | `--help`, `--version` | Show help or version | |
 
+## Panel mode
+
+`--panel` turns `wbar` into a panel: launchers on the left, open windows next, clock on the right. The default config uses it.
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--panel` | Panel instead of the dock | |
+| `--width N` | Width in percent of the screen (20-100), centered | 100 |
+| `--taskbar` | List open windows | |
+| `--clock` | Clock at the right end | |
+| `--autohide` | Slide away until the pointer touches the screen edge; reserves no space | |
+| `--pos top` | Put the panel at the top | bottom |
+| `--isize N` | Icon size | 36 |
+| `--pad N` | Room above and below the icons | 8 |
+| `--idist N` | Extra space between icons | 6 |
+| `--zoomf F` | Zoom of the hovered icon, within the panel height | 1.0 (none) |
+| `--bg 0xAARRGGBB` | Panel color and opacity | `0xb41e1e24` |
+
+The panel uses only `--noreload` from the other dock options, and ignores the `i:` image of the first entry.
+
+Real transparency needs a compositor, for example `picom`. Without one the panel blends itself over the wallpaper only.
+
+A running window has a short mark at the screen edge; the active window has a longer blue mark and a highlight. Left click activates a window, or minimizes it if it is already active. Middle click does nothing. Drag a window's icon sideways to reorder it; the order lasts until you log out.
+
+Right click opens a menu:
+
+| Right click on | Menu |
+|---|---|
+| A window | Minimize or Restore, Maximize or Unmaximize, Close window |
+| A launcher | Open |
+| Empty space | Show desktop, Taskbar settings (opens the config file), Reload panel, Exit panel |
+
+A click elsewhere or Escape closes the menu.
+
 Options given on the command line replace the whole `c:` line of the first entry. With `--config`, options come from that file's `c:` line.
 
 ## Mouse
 
 | Button | Action |
 |---|---|
-| Left | Launch, or focus a window in the taskbar |
-| Middle | Minimize a taskbar window |
-| Right | Reload the config |
+| Left | Launch. On a window: activate or minimize in the panel, focus in the dock |
+| Middle | Dock mode only: minimize a taskbar window |
+| Right | Panel: open a menu. Dock: reload the config |
 
 ## Known limitations
 
-- Labels are drawn over the icons, not above them.
-- The blur applies to the wallpaper only, not to windows behind the bar.
-- If the wallpaper can't be read, the background may look wrong.
-- `--taskbar` and `--panel` need a window manager that supports EWMH.
-- The bar does not shrink when many windows are open, so it can grow wider than the screen.
-- `--panel` assumes a single monitor. On a top panel, add `--grow` so icons zoom downward.
-- `--clock` needs a label font in the first `t:` line.
+- The panel needs a window manager with EWMH support.
+- The panel is horizontal only and covers one screen as a whole; multiple monitors are not handled.
+- No system tray or workspace switcher.
+- In dock mode, labels are drawn over the icons and the blur covers the wallpaper only.
 
 ## Project layout
 
