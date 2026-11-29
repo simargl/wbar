@@ -152,6 +152,7 @@ int main(int argc, char **argv)
             std::cout << "   --nanim  i         " << _("number of animated icons: 1, 3, 5, 7, 9, ...") << std::endl;
             std::cout << "   --panel            " << _("full width panel; these only apply to it:") << std::endl;
             std::cout << "     --clock          " << _("show a clock at the right end") << std::endl;
+            std::cout << "     --tray           " << _("system tray left of the clock") << std::endl;
             std::cout << "     --autohide       " << _("hide the panel until the pointer touches the edge") << std::endl;
             std::cout << "     --pad i          " << _("room above and below the icons") << std::endl;
             std::cout << "     --width i        " << _("panel width in percent of the screen") << std::endl;
@@ -182,11 +183,12 @@ int main(int argc, char **argv)
             po.taskbar = optparser.isSet(OptParser::TASKBAR);
             po.clock = optparser.isSet(OptParser::CLOCK);
             po.autohide = optparser.isSet(OptParser::AUTOHIDE);
+            po.tray = optparser.isSet(OptParser::TRAY);
             po.reload = !optparser.isSet(OptParser::NORELOAD);
             po.font = p->getTitle();
             po.configFile = config.getFile();
 
-            Panel thePanel(po, list, &startArgv[0]);
+            Panel thePanel(po, &startArgv[0]);
             thePanel.run();
             return 0;
         }

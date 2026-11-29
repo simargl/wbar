@@ -1,14 +1,14 @@
 #ifndef _PANEL_H_
 #define _PANEL_H_
 
-#include <list>
 #include <map>
 #include <string>
 #include <vector>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
-#include "App.h"
+#include "Pins.h"
 #include "ImgWrap.h"
+#include "Tray.h"
 
 struct PanelOptions
 {
@@ -16,13 +16,13 @@ struct PanelOptions
     int widthPercent;            /* of the screen, centered */
     float zoom;                  /* hover zoom, 1.0 = none */
     unsigned long background;    /* 0xAARRGGBB */
-    bool top, taskbar, clock, autohide, reload;
+    bool top, taskbar, clock, autohide, reload, tray;
     std::string font;            /* "path/size" without .ttf */
     std::string configFile;      /* opened by "Taskbar settings" */
 
     PanelOptions() : iconSize(36), pad(8), spacing(6), widthPercent(100), zoom(1.0f),
         background(0xb41e1e24UL), top(false), taskbar(false), clock(false),
-        autohide(false), reload(true) {}
+        autohide(false), reload(true), tray(false) {}
 };
 
 /* ARGB pixel buffer with premultiplied alpha */
@@ -39,7 +39,7 @@ struct Canvas
 class Panel
 {
 public:
-    Panel(const PanelOptions &opt, const std::list<App *> &apps, char **restartArgv);
+    Panel(const PanelOptions &opt, char **restartArgv);
     ~Panel();
     void run();
 
@@ -48,6 +48,7 @@ private:
     {
         Window win;              /* 0 for a launcher */
         std::string label, command;
+        std::string wmclass;     /* of a pinned app, to find its window */
         Imlib_Image icon;
         bool minimized;
         int x, w;
@@ -76,6 +77,9 @@ private:
     std::string clockShown;
     bool composited;
     Canvas canvas;
+    Tray *tray;
+    int trayX, trayY, trayH;
+    void placeTray();
     Imlib_Font font, smallFont;
 
     /* dragging a task to a new place */
@@ -84,7 +88,7 @@ private:
     bool dragging, quit;
 
     enum Action { SEPARATE, OPEN, RESTORE, MINIMIZE, MAXIMIZE, UNMAXIMIZE,
-        CLOSE, SETTINGS, SHOW_DESKTOP, RELOAD, EXIT };
+        CLOSE, PIN, UNPIN, SETTINGS, SHOW_DESKTOP, RELOAD, EXIT };
     struct Entry
     {
         std::string text;
@@ -93,8 +97,10 @@ private:
     };
     std::vector<Entry> entries;  /* empty while the menu is closed */
     Window menuTarget;           /* task the menu belongs to */
-    std::string menuCommand;     /* or the launcher's command */
-    int menuX, menuY, menuW, menuH, menuHover;
+    std::string menuCommand;     /* the launcher's command */
+    int menuX, menuY, menuW, menuH;
+    int menuLauncher;            /* its index, -1 if not a launcher */
+    int menuHover;
     bool menuPressed;
 
     void addEntry(const char *text, Action action);
@@ -106,6 +112,13 @@ private:
     void handleMenu(XEvent &ev);
 
     int taskIndex(Window w);
+    bool shows(Window w);
+    std::vector<std::string> classesOf(Window w);
+    bool isPinned(const std::vector<std::string> &classes);
+    bool describe(Window w, Pin &pin);
+    void loadLaunchers();
+    void pin(Window w);
+    void unpin(int launcher);
     void dragTo(int x);
     void saveOrder();
     void spawn(const std::string &command, const std::string &argument = "");

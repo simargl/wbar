@@ -4,15 +4,15 @@ CXX      ?= g++
 CXXFLAGS ?= -O2 -Wall
 PKG_CONFIG ?= pkg-config
 
-PREFIX    ?= /usr/local
+PREFIX    ?= /usr
 BINDIR    ?= $(PREFIX)/bin
 VERSION   ?= dev
 # wbar.cfg is copied from here to ~/.wbar on first run
-CONFIGDIR ?= $(PREFIX)/share/wbar
+CONFIGDIR ?= /etc/wbar
 # wbar looks for $(PIXMAPDIR)/wbar/questionmark.png
 PIXMAPDIR ?= /usr/share/pixmaps
 
-PKGS = x11 imlib2
+PKGS = x11 imlib2 xcomposite xdamage
 
 DEFS = -DPACKAGE_NAME='"wbar"' \
        -DVERSION='"$(VERSION)"' \

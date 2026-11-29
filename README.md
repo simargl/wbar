@@ -14,13 +14,13 @@ This is a trimmed and fixed version of [wbar](http://code.google.com/p/wbar/): o
 
 ## Requirements
 
-A C++ compiler, make, pkg-config, libX11 and Imlib2.
+A C++ compiler, make, pkg-config, libX11, libXcomposite, libXdamage and Imlib2.
 
 | Distribution | Install |
 |---|---|
-| Debian, Ubuntu | `sudo apt install g++ make pkg-config libx11-dev libimlib2-dev` |
-| Arch | `sudo pacman -S --needed base-devel libx11 imlib2` |
-| Fedora | `sudo dnf install gcc-c++ make pkgconf-pkg-config libX11-devel imlib2-devel` |
+| Debian, Ubuntu | `sudo apt install g++ make pkg-config libx11-dev libxcomposite-dev libxdamage-dev libimlib2-dev` |
+| Arch | `sudo pacman -S --needed base-devel libx11 libxcomposite libxdamage imlib2` |
+| Fedora | `sudo dnf install gcc-c++ make pkgconf-pkg-config libX11-devel libXcomposite-devel libXdamage-devel imlib2-devel` |
 
 ## Build and install
 
@@ -32,8 +32,8 @@ wbar
 
 | File | Installed to |
 |---|---|
-| `wbar` | `/usr/local/bin/` |
-| `data/wbar.cfg` | `/usr/local/share/wbar/` |
+| `wbar` | `/usr/bin/` |
+| `data/wbar.cfg` | `/etc/wbar/` (replaced on every install) |
 | `data/dock-glass.png`, `data/questionmark.png` | `/usr/share/pixmaps/wbar/` |
 
 `PREFIX`, `BINDIR`, `CONFIGDIR`, `PIXMAPDIR` and `DESTDIR` can be overridden. Run `make clean` before building with different paths. To remove the installed files, run `sudo make uninstall` with the same settings.
@@ -48,7 +48,7 @@ The **first entry** sets up the bar:
 
 ```
 i: /usr/share/pixmaps/wbar/dock-glass.png
-c: wbar --panel --width 70 --taskbar --clock --isize 36 --pad 8 --idist 6
+c: wbar --panel --width 60 --taskbar --tray --clock --isize 36 --pad 8 --idist 6
 t: /usr/share/fonts/TTF/Inter/Inter-Medium/10
 ```
 
@@ -106,6 +106,7 @@ The default config uses paths and commands that may not exist on your system, in
 | `--panel` | Panel instead of the dock | |
 | `--width N` | Width in percent of the screen (20-100), centered | 100 |
 | `--taskbar` | List open windows | |
+| `--tray` | System tray left of the clock | |
 | `--clock` | Clock at the right end | |
 | `--autohide` | Slide away until the pointer touches the screen edge; reserves no space | |
 | `--pos top` | Put the panel at the top | bottom |
@@ -125,11 +126,21 @@ Right click opens a menu:
 
 | Right click on | Menu |
 |---|---|
-| A window | Minimize or Restore, Maximize or Unmaximize, Close window |
-| A launcher | Open |
+| A window | Pin to taskbar, Minimize or Restore, Maximize or Unmaximize, Close window |
+| A pinned app | Open (or Open new window), Unpin from taskbar, plus the window actions while it runs |
 | Empty space | Show desktop, Taskbar settings (opens the config file), Reload panel, Exit panel |
 
 A click elsewhere or Escape closes the menu.
+
+### System tray
+
+The tray uses the X11 (XEmbed) system tray protocol. Apps that only offer a StatusNotifierItem or AppIndicator icon over D-Bus don't appear in it. The icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time.
+
+### Pinned apps
+
+Pins are the launcher entries in `~/.wbar`. Pinning adds an entry and unpinning removes it. A pinned entry has a fourth line, `w:`, with the window class; while a window of that class is open, it uses the pinned button.
+
+The command and icon come from the app's `.desktop` file when one matches, otherwise from the running process. "Pin to taskbar" is not offered if neither is available. Check the new `c:` line if a pinned app opens the wrong thing. Window icons with no theme file are saved in `~/.wbar-icons/`.
 
 Options given on the command line replace the whole `c:` line of the first entry. With `--config`, options come from that file's `c:` line.
 
@@ -145,7 +156,8 @@ Options given on the command line replace the whole `c:` line of the first entry
 
 - The panel needs a window manager with EWMH support.
 - The panel is horizontal only and covers one screen as a whole; multiple monitors are not handled.
-- No system tray or workspace switcher.
+- No workspace switcher.
+- The tray handles XEmbed icons only.
 - In dock mode, labels are drawn over the icons and the blur covers the wallpaper only.
 
 ## Project layout

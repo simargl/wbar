@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/select.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -275,12 +276,12 @@ Imlib_Image Panel::windowIcon(Window w)
 
 /* ---- setup ---- */
 
-Panel::Panel(const PanelOptions &options, const std::list<App *> &apps, char **argv)
+Panel::Panel(const PanelOptions &options, char **argv)
     : opt(options), restartArgv(argv), hideAt(0), hover(-1), pressed(-1),
       clockX(0), clockW(0), separatorX(-1), active(0), composited(false),
       font(NULL), smallFont(NULL), dragWin(0), pressX(0), dragging(false),
       quit(false), menuTarget(0), menuX(0), menuY(0), menuW(0), menuH(0),
-      menuHover(-1), menuPressed(false)
+      menuLauncher(-1), menuHover(-1), menuPressed(false)
 {
     opt.iconSize = std::min(std::max(opt.iconSize, 8), 256);
     opt.pad = std::min(std::max(opt.pad, 2), 64);
@@ -317,12 +318,21 @@ Panel::Panel(const PanelOptions &options, const std::list<App *> &apps, char **a
 
     createWindow();
 
-    std::list<App *>::const_iterator a = apps.begin();
-    if (a != apps.end()) ++a; /* first entry only configures the bar */
-    for (; a != apps.end(); ++a)
+    loadLaunchers();
+
+    tray = NULL;
+    trayX = 0;
+    trayY = 4;
+    trayH = height - 8;
+    if (opt.tray)
     {
-        Item it = { 0, (*a)->getTitle(), (*a)->getCommand(), loadIcon((*a)->getIconName()), false, 0, 0 };
-        launchers.push_back(it);
+        tray = new Tray(display, screen);
+        int size = std::min(std::max(opt.iconSize * 2 / 3, 16), trayH);
+        if (!tray->start(window, visual, depth, colormap, opt.background & 0xffffff, size))
+        {
+            delete tray;
+            tray = NULL;
+        }
     }
 
     XSelectInput(display, root, PropertyChangeMask | StructureNotifyMask);
@@ -337,6 +347,7 @@ Panel::Panel(const PanelOptions &options, const std::list<App *> &apps, char **a
 
 Panel::~Panel()
 {
+    delete tray; /* before the windows it lives in are destroyed */
     for (size_t i = 0; i < launchers.size(); i++) freeImage(launchers[i].icon);
     for (size_t i = 0; i < tasks.size(); i++) freeImage(tasks[i].icon);
     if (font) FREE_FONT(font);
@@ -463,12 +474,38 @@ void Panel::updateTasks()
                 sorted.push_back(clients[i]);
         clients.swap(sorted);
 
+        /* a pinned app that is running uses its own button, not a new one */
+        for (size_t l = 0; l < launchers.size(); l++)
+        {
+            Item &pinned = launchers[l];
+            if (pinned.wmclass.empty()) continue;
+
+            Window found = 0;
+            for (size_t i = 0; i < clients.size(); i++)
+            {
+                Window w = (Window)clients[i];
+                if (!wantsTask(w)) continue;
+                std::vector<std::string> classes = classesOf(w);
+                if (std::find(classes.begin(), classes.end(), pinned.wmclass) == classes.end())
+                    continue;
+                if (!found || w == pinned.win) found = w; /* stay with the same one */
+            }
+            pinned.win = found;
+            pinned.minimized = found && hasState(found, "_NET_WM_STATE_HIDDEN");
+            if (found) XSelectInput(display, found, PropertyChangeMask);
+        }
+
         for (size_t i = 0; i < clients.size(); i++)
         {
             Window w = (Window)clients[i];
             if (!wantsTask(w)) continue;
 
-            Item it = { w, title(w), "", NULL, false, 0, 0 };
+            bool taken = false;
+            for (size_t l = 0; l < launchers.size(); l++)
+                taken = taken || launchers[l].win == w;
+            if (taken) continue;
+
+            Item it = { w, title(w), "", "", NULL, false, 0, 0 };
 
             /* keep the icon we already have */
             for (size_t k = 0; k < tasks.size(); k++)
@@ -505,8 +542,15 @@ void Panel::updateTasks()
             dragging = false;
         }
     }
-    if (menuTarget && taskIndex(menuTarget) < 0)
+    if (menuTarget && !shows(menuTarget))
         closeMenu();
+}
+
+/* a sliding top panel shows its lower rows, so the tray moves with them */
+void Panel::placeTray()
+{
+    if (tray)
+        tray->place(trayX, trayY - (opt.top ? height - visible : 0), trayH);
 }
 
 void Panel::layout()
@@ -525,6 +569,10 @@ void Panel::layout()
     }
     clockX = width - clockW;
 
+    int trayW = tray ? tray->width() : 0;
+    trayX = clockX - trayW - (clockW ? 0 : opt.pad);
+    int right = trayW ? trayX : clockX; /* where tasks have to stop */
+
     for (size_t i = 0; i < launchers.size(); i++)
     {
         launchers[i].x = x;
@@ -541,10 +589,10 @@ void Panel::layout()
 
     /* many windows: narrow their slots so they stay left of the clock */
     int spacing = opt.spacing, w = slot;
-    if (!tasks.empty() && x + (int)tasks.size() * (slot + spacing) > clockX)
+    if (!tasks.empty() && x + (int)tasks.size() * (slot + spacing) > right)
     {
         spacing = 0;
-        w = std::max(1, std::min(slot, (clockX - x) / (int)tasks.size()));
+        w = std::max(1, std::min(slot, (right - x) / (int)tasks.size()));
     }
     for (size_t i = 0; i < tasks.size(); i++)
     {
@@ -552,6 +600,8 @@ void Panel::layout()
         tasks[i].w = w;
         x += w + spacing;
     }
+
+    placeTray();
 }
 
 Panel::Item *Panel::item(int index)
@@ -717,6 +767,9 @@ void Panel::draw()
         for (int i = 0; i < n; i++)
             drawItem(*item(i), i);
 
+        if (tray)
+            tray->paint(&canvas.px[0], width, height, 0);
+
         clockShown = timeText("%H:%M");
         if (clockW)
         {
@@ -785,6 +838,7 @@ void Panel::place()
 {
     int y = opt.top ? 0 : DisplayHeight(display, screen) - visible;
     XMoveResizeWindow(display, window, panelX, y, width, visible);
+    placeTray();
 }
 
 /* ---- input ---- */
@@ -846,6 +900,122 @@ void Panel::click(int index, int button)
         spawn(it->command);
 }
 
+/* ---- pinning ---- */
+
+bool Panel::shows(Window w)
+{
+    int n = launchers.size() + tasks.size();
+    for (int i = 0; i < n; i++)
+        if (item(i)->win == w)
+            return true;
+    return false;
+}
+
+/* lower case class and instance names of a window */
+std::vector<std::string> Panel::classesOf(Window w)
+{
+    std::vector<std::string> names;
+    XClassHint hint = { NULL, NULL };
+    if (XGetClassHint(display, w, &hint))
+    {
+        if (hint.res_class) names.push_back(lower(hint.res_class));
+        if (hint.res_name) names.push_back(lower(hint.res_name));
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+    }
+    return names;
+}
+
+bool Panel::isPinned(const std::vector<std::string> &classes)
+{
+    for (size_t l = 0; l < launchers.size(); l++)
+        if (!launchers[l].wmclass.empty() && std::find(classes.begin(), classes.end(),
+                launchers[l].wmclass) != classes.end())
+            return true;
+    return false;
+}
+
+/* how to start the app behind a window; false if that cannot be known */
+bool Panel::describe(Window w, Pin &pin)
+{
+    std::vector<std::string> classes = classesOf(w);
+    if (classes.empty() || classes[0].empty() || isPinned(classes))
+        return false;
+
+    if (!findDesktopEntry(classes, pin))
+    {
+        std::vector<long> pid = property(w, "_NET_WM_PID", 1);
+        if (!pid.empty())
+            pin.command = processCommand(pid[0]);
+        pin.title = classes[0];
+    }
+    pin.wmclass = classes[0];
+    return !pin.command.empty() && !pin.title.empty();
+}
+
+void Panel::loadLaunchers()
+{
+    for (size_t i = 0; i < launchers.size(); i++) freeImage(launchers[i].icon);
+    launchers.clear();
+
+    std::vector<Pin> pins = readPins(opt.configFile);
+    for (size_t i = 0; i < pins.size(); i++)
+    {
+        Item it = { 0, pins[i].title, pins[i].command, lower(pins[i].wmclass),
+                loadIcon(pins[i].icon), false, 0, 0 };
+        launchers.push_back(it);
+    }
+}
+
+void Panel::pin(Window w)
+{
+    Pin entry;
+    if (!describe(w, entry)) return;
+
+    /* an icon file: from the desktop entry, the theme, or else the window's own */
+    std::string icon = !entry.icon.empty() && entry.icon[0] == '/' ? entry.icon : themeIcon(entry.icon);
+    if (icon.empty())
+        icon = themeIcon(entry.wmclass);
+
+    int index = taskIndex(w);
+    if (icon.empty() && index >= 0 && item(index)->icon
+            && entry.wmclass.find('/') == std::string::npos)
+    {
+        const char *home = getenv("HOME");
+        std::string dir = std::string(home ? home : ".") + "/.wbar-icons";
+        mkdir(dir.c_str(), 0755);
+        std::string path = dir + "/" + entry.wmclass + ".png";
+        USE_IMAGE(item(index)->icon);
+        imlib_image_set_format("png");
+        imlib_save_image(path.c_str());
+        if (access(path.c_str(), R_OK) == 0) icon = path;
+    }
+    if (icon.empty())
+        icon = std::string(PIXMAPDIR) + "/" + PACKAGE_NAME + "/questionmark.png";
+    entry.icon = icon;
+
+    if (!addPin(opt.configFile, entry))
+    {
+        std::cout << _("Error save config in ") << opt.configFile << std::endl;
+        return;
+    }
+    loadLaunchers();
+    updateTasks();
+    draw();
+}
+
+void Panel::unpin(int launcher)
+{
+    if (!removePin(opt.configFile, launcher))
+    {
+        std::cout << _("Error save config in ") << opt.configFile << std::endl;
+        return;
+    }
+    loadLaunchers();
+    updateTasks();
+    draw();
+}
+
 /* ---- reordering ---- */
 
 int Panel::taskIndex(Window w)
@@ -905,13 +1075,28 @@ void Panel::openMenu(int index, int x)
     }
 
     Item *it = item(index);
+    bool launcher = it && index < (int)launchers.size();
     menuTarget = it ? it->win : 0;
-    menuCommand = it && !it->win ? it->command : "";
+    menuCommand = launcher ? it->command : "";
+    menuLauncher = launcher ? index : -1;
+
+    if (launcher)
+    {
+        addEntry(menuTarget ? _("Open new window") : _("Open"), OPEN);
+        addEntry(_("Unpin from taskbar"), UNPIN);
+    }
+    else if (menuTarget)
+    {
+        Pin unused;
+        if (describe(menuTarget, unused))
+            addEntry(_("Pin to taskbar"), PIN);
+    }
 
     if (menuTarget)
     {
-        bool minimized = hasState(menuTarget, "_NET_WM_STATE_HIDDEN");
-        if (minimized)
+        if (!entries.empty())
+            addEntry("", SEPARATE);
+        if (hasState(menuTarget, "_NET_WM_STATE_HIDDEN"))
             addEntry(_("Restore"), RESTORE);
         else
             addEntry(_("Minimize"), MINIMIZE);
@@ -922,9 +1107,7 @@ void Panel::openMenu(int index, int x)
         addEntry("", SEPARATE);
         addEntry(_("Close window"), CLOSE);
     }
-    else if (it)
-        addEntry(_("Open"), OPEN);
-    else
+    else if (!it)
     {
         addEntry(_("Show desktop"), SHOW_DESKTOP);
         addEntry(_("Taskbar settings"), SETTINGS);
@@ -1028,11 +1211,14 @@ void Panel::choose(Action action)
 {
     Window w = menuTarget;
     std::string command = menuCommand;
+    int launcher = menuLauncher;
     closeMenu();
 
     switch (action)
     {
     case OPEN: spawn(command); break;
+    case PIN: pin(w); break;
+    case UNPIN: unpin(launcher); break;
     case RESTORE: activate(w); break;
     case MINIMIZE: XIconifyWindow(display, w, screen); break;
     case MAXIMIZE:
@@ -1054,6 +1240,7 @@ void Panel::choose(Action action)
         break;
     case RELOAD:
         saveOrder();
+        if (tray) tray->release(); /* they dock again with the new panel */
         XSync(display, False);
         execvp(restartArgv[0], restartArgv);
         std::cout << _("Error run program: ") << restartArgv[0] << std::endl;
@@ -1113,6 +1300,16 @@ void Panel::handle(XEvent &ev)
         return;
     }
 
+    bool changed = false, redraw = false;
+    if (tray && tray->handle(ev, changed, redraw))
+    {
+        if (changed)
+            layout();
+        if (changed || redraw)
+            draw();
+        return;
+    }
+
     switch (ev.type)
     {
     case Expose:
@@ -1126,7 +1323,9 @@ void Panel::handle(XEvent &ev)
         break;
 
     case LeaveNotify:
-        if (ev.xcrossing.mode != NotifyNormal || dragWin) break;
+        /* NotifyInferior: only moved onto a tray icon */
+        if (ev.xcrossing.mode != NotifyNormal || ev.xcrossing.detail == NotifyInferior
+                || dragWin) break;
         pointerInside = false;
         hover = pressed = -1;
         hideTip();
@@ -1166,7 +1365,7 @@ void Panel::handle(XEvent &ev)
         {
             pressed = itemAt(ev.xbutton.x);
             Item *it = item(pressed);
-            dragWin = it ? it->win : 0;
+            dragWin = it && pressed >= (int)launchers.size() ? it->win : 0;
             pressX = ev.xbutton.x;
             dragging = false;
             hideTip();

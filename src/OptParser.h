@@ -37,6 +37,7 @@ class OptParser
 	    PAD,
 	    BG,
 	    WIDTH,
+	    TRAY,
 	    HELP = 'h',
 	    VERS = 'v'
 	};
