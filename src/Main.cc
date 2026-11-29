@@ -153,6 +153,7 @@ int main(int argc, char **argv)
             std::cout << "   --panel            " << _("full width panel; these only apply to it:") << std::endl;
             std::cout << "     --clock          " << _("show a clock at the right end") << std::endl;
             std::cout << "     --tray           " << _("system tray left of the clock") << std::endl;
+            std::cout << "     --desktops       " << _("desktop switcher") << std::endl;
             std::cout << "     --autohide       " << _("hide the panel until the pointer touches the edge") << std::endl;
             std::cout << "     --pad i          " << _("room above and below the icons") << std::endl;
             std::cout << "     --width i        " << _("panel width in percent of the screen") << std::endl;
@@ -184,6 +185,7 @@ int main(int argc, char **argv)
             po.clock = optparser.isSet(OptParser::CLOCK);
             po.autohide = optparser.isSet(OptParser::AUTOHIDE);
             po.tray = optparser.isSet(OptParser::TRAY);
+            po.desktops = optparser.isSet(OptParser::DESKTOPS);
             po.reload = !optparser.isSet(OptParser::NORELOAD);
             po.font = p->getTitle();
             po.configFile = config.getFile();

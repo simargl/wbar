@@ -16,13 +16,13 @@ struct PanelOptions
     int widthPercent;            /* of the screen, centered */
     float zoom;                  /* hover zoom, 1.0 = none */
     unsigned long background;    /* 0xAARRGGBB */
-    bool top, taskbar, clock, autohide, reload, tray;
+    bool top, taskbar, clock, autohide, reload, tray, desktops;
     std::string font;            /* "path/size" without .ttf */
     std::string configFile;      /* opened by "Taskbar settings" */
 
     PanelOptions() : iconSize(36), pad(8), spacing(6), widthPercent(100), zoom(1.0f),
         background(0xb41e1e24UL), top(false), taskbar(false), clock(false),
-        autohide(false), reload(true), tray(false) {}
+        autohide(false), reload(true), tray(false), desktops(false) {}
 };
 
 /* ARGB pixel buffer with premultiplied alpha */
@@ -73,6 +73,15 @@ private:
     std::vector<Item> launchers, tasks;
     int hover, pressed;          /* index over launchers then tasks */
     int clockX, clockW, separatorX;
+    std::vector<long> order;     /* of the windows on all desktops */
+    int desktops, desktop;       /* how many there are, the current one */
+    int deskX, deskW;            /* the desktop switcher */
+    int pressedDesk;
+    int deskAt(int x) const;
+    void switchDesktop(int number);
+    void drawDesktops();
+    bool onDesktop(Window w);
+    void mergeOrder();
     Window active;
     std::string clockShown;
     bool composited;
@@ -113,6 +122,7 @@ private:
 
     int taskIndex(Window w);
     bool shows(Window w);
+    long pidOf(Window w);
     std::vector<std::string> classesOf(Window w);
     bool isPinned(const std::vector<std::string> &classes);
     bool describe(Window w, Pin &pin);

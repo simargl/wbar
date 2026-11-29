@@ -38,6 +38,7 @@ class OptParser
 	    BG,
 	    WIDTH,
 	    TRAY,
+	    DESKTOPS,
 	    HELP = 'h',
 	    VERS = 'v'
 	};

@@ -48,7 +48,7 @@ The **first entry** sets up the bar:
 
 ```
 i: /usr/share/pixmaps/wbar/dock-glass.png
-c: wbar --panel --width 60 --taskbar --tray --clock --isize 36 --pad 8 --idist 6
+c: wbar --panel --width 60 --taskbar --desktops --tray --clock --isize 36 --pad 8 --idist 6
 t: /usr/share/fonts/TTF/Inter/Inter-Medium/10
 ```
 
@@ -106,6 +106,7 @@ The default config uses paths and commands that may not exist on your system, in
 | `--panel` | Panel instead of the dock | |
 | `--width N` | Width in percent of the screen (20-100), centered | 100 |
 | `--taskbar` | List open windows | |
+| `--desktops` | Desktop switcher, shown when there is more than one desktop | |
 | `--tray` | System tray left of the clock | |
 | `--clock` | Clock at the right end | |
 | `--autohide` | Slide away until the pointer touches the screen edge; reserves no space | |
@@ -132,11 +133,17 @@ Right click opens a menu:
 
 A click elsewhere or Escape closes the menu.
 
+### Desktops
+
+The taskbar lists only the windows of the current desktop, plus windows set to show on all desktops. With `--desktops`, numbered buttons switch desktops: click one, or turn the mouse wheel over them. A pinned app counts as running only while it has a window on the current desktop, so clicking it elsewhere starts it again. How many desktops there are is set in your window manager.
+
 ### System tray
 
 The tray uses the X11 (XEmbed) system tray protocol. Apps that only offer a StatusNotifierItem or AppIndicator icon over D-Bus don't appear in it. The icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time.
 
 ### Pinned apps
+
+FLTK programs that don't set their own window class all report `FLTK`. `wbar` tells them apart by the name of the running program. Programs that don't report their process ID, such as those built with FLTK before 1.3.4, are looked up through the X server's X-Resource extension.
 
 Pins are the launcher entries in `~/.wbar`. Pinning adds an entry and unpinning removes it. A pinned entry has a fourth line, `w:`, with the window class; while a window of that class is open, it uses the pinned button.
 
@@ -156,7 +163,7 @@ Options given on the command line replace the whole `c:` line of the first entry
 
 - The panel needs a window manager with EWMH support.
 - The panel is horizontal only and covers one screen as a whole; multiple monitors are not handled.
-- No workspace switcher.
+- Window managers that use viewports instead of separate desktops show a single desktop.
 - The tray handles XEmbed icons only.
 - In dock mode, labels are drawn over the icons and the blur covers the wallpaper only.
 

@@ -30,6 +30,7 @@ static struct option long_options[] =
     {"bg", 1, 0, 0 },
     {"width", 1, 0, 0 },
     {"tray", 0, 0, 0 },
+    {"desktops", 0, 0, 0 },
     {"help", 0, 0, OptParser::HELP},
     {"version", 0, 0, OptParser::VERS},
     {0, 0, 0, 0}

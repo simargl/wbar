@@ -20,6 +20,8 @@ bool removePin(const std::string &file, size_t index);
 bool findDesktopEntry(const std::vector<std::string> &classes, Pin &pin);
 /* the command line of a running process, quoted for the shell */
 std::string processCommand(long pid);
+/* the program a process runs, or the script of an interpreter; lower case */
+std::string processName(long pid);
 std::string lower(std::string text);
 
 #endif

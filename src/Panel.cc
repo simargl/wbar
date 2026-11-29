@@ -12,12 +12,16 @@
 #include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include "Panel.h"
+#include "ClientPid.h"
 #include "i18n.h"
 
 #define HIDDEN_ROWS 2        /* strip left at the edge by autohide */
 #define HIDE_DELAY_MS 600
 #define SEPARATOR 14
 #define ACCENT 0xff4c9bffU
+#define DESK_CELL 22
+#define DESK_GAP 4
+#define DESK_MARGIN 6
 
 static int ignoreXError(Display *, XErrorEvent *) { return 0; } /* windows vanish at any time */
 
@@ -239,21 +243,10 @@ Imlib_Image Panel::windowIcon(Window w)
     /* the window only offers a small icon: scaling it up would blur */
     if (bw < opt.iconSize)
     {
-        XClassHint hint = { NULL, NULL };
+        std::vector<std::string> names = classesOf(w);
         std::string path;
-        if (XGetClassHint(display, w, &hint))
-        {
-            const char *names[2] = { hint.res_name, hint.res_class };
-            for (int i = 0; i < 2 && path.empty(); i++)
-            {
-                std::string name = names[i] ? names[i] : "";
-                for (size_t k = 0; k < name.size(); k++)
-                    name[k] = tolower((unsigned char)name[k]);
-                path = themeIcon(name);
-            }
-            if (hint.res_name) XFree(hint.res_name);
-            if (hint.res_class) XFree(hint.res_class);
-        }
+        for (size_t i = 0; i < names.size() && path.empty(); i++)
+            path = themeIcon(names[i]);
         if (!path.empty())
         {
             Imlib_Image img = loadIcon(path);
@@ -319,6 +312,11 @@ Panel::Panel(const PanelOptions &options, char **argv)
     createWindow();
 
     loadLaunchers();
+
+    desktops = 1;
+    desktop = 0;
+    deskX = deskW = 0;
+    pressedDesk = -1;
 
     tray = NULL;
     trayX = 0;
@@ -448,10 +446,48 @@ void Panel::updateStrut()
 
 /* ---- tasks and layout ---- */
 
+bool Panel::onDesktop(Window w)
+{
+    std::vector<long> v = property(w, "_NET_WM_DESKTOP", 1);
+    if (v.empty() || desktop < 0) return true;
+
+    unsigned long d = v[0] & 0xFFFFFFFFUL;
+    return d == 0xFFFFFFFFUL /* on all desktops */ || d == (unsigned long)desktop;
+}
+
+/* put the order of the listed tasks into the order of all windows, leaving
+ * those of other desktops where they are */
+void Panel::mergeOrder()
+{
+    size_t next = 0;
+    for (size_t i = 0; i < order.size() && next < tasks.size(); i++)
+        if (taskIndex((Window)order[i]) >= 0)
+            order[i] = (long)tasks[next++].win;
+}
+
+int Panel::deskAt(int x) const
+{
+    if (!deskW || x < deskX + DESK_MARGIN) return -1;
+
+    int number = (x - deskX - DESK_MARGIN) / (DESK_CELL + DESK_GAP);
+    return number < desktops ? number : -1;
+}
+
+void Panel::switchDesktop(int number)
+{
+    if (number >= 0 && number < desktops && number != desktop)
+        request(root, "_NET_CURRENT_DESKTOP", number, CurrentTime);
+}
+
 void Panel::updateTasks()
 {
     std::vector<long> a = property(root, "_NET_ACTIVE_WINDOW");
     active = a.empty() ? 0 : (Window)a[0];
+
+    std::vector<long> count = property(root, "_NET_NUMBER_OF_DESKTOPS", 1);
+    std::vector<long> current = property(root, "_NET_CURRENT_DESKTOP", 1);
+    desktops = count.empty() ? 1 : (int)std::min(std::max(count[0], 1L), 32L);
+    desktop = current.empty() ? -1 : (int)current[0]; /* -1: show every window */
 
     std::vector<Item> next;
     if (opt.taskbar)
@@ -459,9 +495,7 @@ void Panel::updateTasks()
         std::vector<long> clients = property(root, "_NET_CLIENT_LIST", 4096);
 
         /* windows already placed keep their order, new ones go to the end */
-        std::vector<long> order;
-        for (size_t k = 0; k < tasks.size(); k++)
-            order.push_back((long)tasks[k].win);
+        mergeOrder();
         if (order.empty())
             order = property(root, "_WBAR_TASK_ORDER", 4096); /* before a reload */
 
@@ -472,7 +506,18 @@ void Panel::updateTasks()
         for (size_t i = 0; i < clients.size(); i++)
             if (std::find(sorted.begin(), sorted.end(), clients[i]) == sorted.end())
                 sorted.push_back(clients[i]);
-        clients.swap(sorted);
+        order = sorted;
+
+        /* only the windows of this desktop are listed */
+        clients.clear();
+        for (size_t i = 0; i < sorted.size(); i++)
+        {
+            Window w = (Window)sorted[i];
+            if (w != window && w != tip && w != menu)
+                XSelectInput(display, w, PropertyChangeMask); /* it may move here */
+            if (onDesktop(w))
+                clients.push_back(sorted[i]);
+        }
 
         /* a pinned app that is running uses its own button, not a new one */
         for (size_t l = 0; l < launchers.size(); l++)
@@ -492,7 +537,6 @@ void Panel::updateTasks()
             }
             pinned.win = found;
             pinned.minimized = found && hasState(found, "_NET_WM_STATE_HIDDEN");
-            if (found) XSelectInput(display, found, PropertyChangeMask);
         }
 
         for (size_t i = 0; i < clients.size(); i++)
@@ -516,10 +560,7 @@ void Panel::updateTasks()
                     break;
                 }
             if (!it.icon)
-            {
-                XSelectInput(display, w, PropertyChangeMask);
                 it.icon = windowIcon(w);
-            }
             it.minimized = hasState(w, "_NET_WM_STATE_HIDDEN");
             next.push_back(it);
         }
@@ -571,7 +612,10 @@ void Panel::layout()
 
     int trayW = tray ? tray->width() : 0;
     trayX = clockX - trayW - (clockW ? 0 : opt.pad);
-    int right = trayW ? trayX : clockX; /* where tasks have to stop */
+    deskW = opt.desktops && desktops > 1
+        ? desktops * (DESK_CELL + DESK_GAP) - DESK_GAP + 2 * DESK_MARGIN : 0;
+    deskX = (trayW || clockW ? trayX : width - opt.pad) - deskW;
+    int right = deskW ? deskX : trayW ? trayX : clockX; /* where tasks have to stop */
 
     for (size_t i = 0; i < launchers.size(); i++)
     {
@@ -622,6 +666,29 @@ int Panel::itemAt(int x)
 }
 
 /* ---- drawing ---- */
+
+/* numbered buttons, the current desktop in the accent color */
+void Panel::drawDesktops()
+{
+    if (!deskW) return;
+
+    int side = std::min(DESK_CELL, height - 8), y = (height - side) / 2;
+    Imlib_Font f = smallFont ? smallFont : font;
+
+    for (int i = 0; i < desktops; i++)
+    {
+        int x = deskX + DESK_MARGIN + i * (DESK_CELL + DESK_GAP);
+        canvas.rect(x, y, DESK_CELL, side, i == desktop ? ACCENT : 0x28ffffffU, 5);
+        if (!f) continue;
+
+        char number[16];
+        snprintf(number, sizeof(number), "%d", i + 1);
+        int tw = 0, th = 0;
+        USE_FONT(f);
+        imlib_get_text_size(number, &tw, &th);
+        drawText(canvas, f, number, x + (DESK_CELL - tw) / 2, y + (side - th) / 2, 0xffffffffU);
+    }
+}
 
 /* render white on black and use the brightness as coverage */
 void Panel::drawText(Canvas &c, Imlib_Font f, const std::string &s, int x, int y, unsigned int argb)
@@ -767,6 +834,8 @@ void Panel::draw()
         for (int i = 0; i < n; i++)
             drawItem(*item(i), i);
 
+        drawDesktops();
+
         if (tray)
             tray->paint(&canvas.px[0], width, height, 0);
 
@@ -911,7 +980,15 @@ bool Panel::shows(Window w)
     return false;
 }
 
-/* lower case class and instance names of a window */
+/* the process behind a window, 0 if unknown */
+long Panel::pidOf(Window w)
+{
+    std::vector<long> pid = property(w, "_NET_WM_PID", 1);
+    return pid.empty() ? clientPid(display, w) : pid[0];
+}
+
+/* lower case class and instance names of a window. FLTK programs that set
+ * none are all called "fltk", so those are named after their program. */
 std::vector<std::string> Panel::classesOf(Window w)
 {
     std::vector<std::string> names;
@@ -922,6 +999,15 @@ std::vector<std::string> Panel::classesOf(Window w)
         if (hint.res_name) names.push_back(lower(hint.res_name));
         if (hint.res_name) XFree(hint.res_name);
         if (hint.res_class) XFree(hint.res_class);
+    }
+
+    if (!names.empty() && std::count(names.begin(), names.end(), "fltk") == (long)names.size())
+    {
+        names.clear();
+        long pid = pidOf(w);
+        std::string program = pid ? processName(pid) : "";
+        if (!program.empty())
+            names.push_back(program);
     }
     return names;
 }
@@ -944,9 +1030,9 @@ bool Panel::describe(Window w, Pin &pin)
 
     if (!findDesktopEntry(classes, pin))
     {
-        std::vector<long> pid = property(w, "_NET_WM_PID", 1);
-        if (!pid.empty())
-            pin.command = processCommand(pid[0]);
+        long pid = pidOf(w);
+        if (pid)
+            pin.command = processCommand(pid);
         pin.title = classes[0];
     }
     pin.wmclass = classes[0];
@@ -1048,9 +1134,7 @@ void Panel::dragTo(int x)
 
 void Panel::saveOrder()
 {
-    std::vector<long> order;
-    for (size_t k = 0; k < tasks.size(); k++)
-        order.push_back((long)tasks[k].win);
+    mergeOrder();
     long none = 0;
     XChangeProperty(display, root, atom("_WBAR_TASK_ORDER"), XA_WINDOW, 32, PropModeReplace,
             (unsigned char *)(order.empty() ? &none : &order[0]), order.size());
@@ -1361,8 +1445,13 @@ void Panel::handle(XEvent &ev)
     }
 
     case ButtonPress:
+        /* the wheel over the switcher steps through the desktops */
+        if ((ev.xbutton.button == 4 || ev.xbutton.button == 5) && deskAt(ev.xbutton.x) >= 0)
+            switchDesktop(desktop + (ev.xbutton.button == 4 ? -1 : 1));
+
         if (ev.xbutton.button == 1)
         {
+            pressedDesk = deskAt(ev.xbutton.x);
             pressed = itemAt(ev.xbutton.x);
             Item *it = item(pressed);
             dragWin = it && pressed >= (int)launchers.size() ? it->win : 0;
@@ -1401,6 +1490,14 @@ void Panel::handle(XEvent &ev)
             break;
         }
 
+        if (ev.xbutton.button == 1 && pressedDesk >= 0)
+        {
+            if (deskAt(ev.xbutton.x) == pressedDesk
+                    && ev.xbutton.y >= 0 && ev.xbutton.y < height)
+                switchDesktop(pressedDesk);
+            pressedDesk = -1;
+        }
+
         /* releasing elsewhere cancels the click */
         bool cancelled = ev.xbutton.button == 1 && pressed != -1
                 && (index != pressed || ev.xbutton.y < 0 || ev.xbutton.y >= height);
@@ -1429,7 +1526,9 @@ void Panel::handle(XEvent &ev)
         Atom a = ev.xproperty.atom;
         if (ev.xproperty.window == root)
         {
-            if (a == atom("_NET_CLIENT_LIST") || a == atom("_NET_ACTIVE_WINDOW"))
+            if (a == atom("_NET_CLIENT_LIST") || a == atom("_NET_ACTIVE_WINDOW")
+                    || a == atom("_NET_CURRENT_DESKTOP")
+                    || a == atom("_NET_NUMBER_OF_DESKTOPS"))
                 updateTasks();
             else if (a != atom("_XROOTPMAP_ID"))
                 break;
@@ -1446,7 +1545,8 @@ void Panel::handle(XEvent &ev)
                     }
             }
             else if (a != atom("_NET_WM_STATE") && a != atom("_NET_WM_NAME") && a != XA_WM_NAME
-                    && a != atom("_NET_WM_WINDOW_TYPE"))
+                    && a != atom("_NET_WM_WINDOW_TYPE")
+                    && a != atom("_NET_WM_DESKTOP"))
                 break;
             updateTasks();
         }

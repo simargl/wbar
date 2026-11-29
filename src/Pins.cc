@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "Pins.h"
 
 std::string lower(std::string text)
@@ -220,15 +221,72 @@ bool findDesktopEntry(const std::vector<std::string> &classes, Pin &pin)
     return false;
 }
 
-std::string processCommand(long pid)
+static std::string processPath(long pid, const char *what)
 {
     char path[64];
-    snprintf(path, sizeof(path), "/proc/%ld/cmdline", pid);
-    std::ifstream in(path);
-    std::string arg, command;
+    snprintf(path, sizeof(path), "/proc/%ld/%s", pid, what);
+    return path;
+}
 
+/* where a /proc link points, empty if it cannot be read */
+static std::string processLink(long pid, const char *what)
+{
+    char target[4096];
+    ssize_t n = readlink(processPath(pid, what).c_str(), target, sizeof(target));
+    return n > 0 ? std::string(target, n) : "";
+}
+
+static std::vector<std::string> arguments(long pid)
+{
+    std::ifstream in(processPath(pid, "cmdline").c_str());
+    std::vector<std::string> args;
+    std::string arg;
     while (std::getline(in, arg, '\0'))
+        args.push_back(arg);
+    return args;
+}
+
+static std::string baseName(const std::string &path)
+{
+    return path.substr(path.rfind('/') + 1); /* all of it without a slash */
+}
+
+std::string processName(long pid)
+{
+    std::vector<std::string> args = arguments(pid);
+    std::string name = baseName(processLink(pid, "exe"));
+    size_t gone = name.find(" (deleted)"); /* upgraded while running */
+    if (gone != std::string::npos)
+        name.erase(gone);
+    if (name.empty() && !args.empty())
+        name = baseName(args[0]);
+
+    const char *interpreters[] = { "python", "perl", "ruby", "lua", "tclsh", "wish" };
+    for (int i = 0; i < 6; i++)
+        if (name.compare(0, std::string(interpreters[i]).size(), interpreters[i]) == 0)
+            for (size_t a = 1; a < args.size(); a++)
+                if (!args[a].empty() && args[a][0] != '-')
+                    return lower(baseName(args[a]));
+    return lower(name);
+}
+
+std::string processCommand(long pid)
+{
+    std::vector<std::string> args = arguments(pid);
+    std::string command;
+
+    /* "./app" only works from the directory it was started in */
+    if (!args.empty() && !args[0].empty() && args[0][0] != '/'
+            && args[0].find('/') != std::string::npos)
     {
+        std::string cwd = processLink(pid, "cwd");
+        if (!cwd.empty())
+            args[0] = cwd + "/" + (args[0].compare(0, 2, "./") ? args[0] : args[0].substr(2));
+    }
+
+    for (size_t n = 0; n < args.size(); n++)
+    {
+        const std::string &arg = args[n];
         if (arg.find('\n') != std::string::npos) return "";
 
         std::string quoted = arg;
