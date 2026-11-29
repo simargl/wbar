@@ -1,0 +1,511 @@
+/* the panel window: setup, layout, events and the main loop */
+#include <algorithm>
+#include <iostream>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <X11/Xatom.h>
+#include "Panel.h"
+#include "Layout.h"
+#include "XUtil.h"
+
+#define HIDE_DELAY_MS 600
+
+static long long nowMs()
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static std::string clockNow()
+{
+    char text[16] = "";
+    time_t now = time(NULL);
+    strftime(text, sizeof(text), "%H:%M", localtime(&now));
+    return text;
+}
+
+Panel::Panel(const Options &options, char **argv)
+    : opt(options), restartArgv(argv), display(NULL), root(None), window(None), tip(None),
+      menu(painter, font), tray(NULL), separatorX(-1), deskX(0), deskW(0), trayX(0),
+      clockX(0), clockW(0), active(0), desktops(1), desktop(0), stale(true), dirty(true),
+      hover(-1), pressedDesk(-1), pressX(0), dragging(false), pointerInside(false),
+      wantShown(true), quit(false), hideAt(0)
+{
+    opt.iconSize = std::min(std::max(opt.iconSize, 8), 256);
+    opt.pad = std::min(std::max(opt.pad, 2), 64);
+    opt.spacing = std::min(std::max(opt.spacing, 0), 64);
+    opt.widthPercent = std::min(std::max(opt.widthPercent, 20), 100);
+
+    painter.open();
+    display = painter.display;
+    root = painter.root;
+    height = visible = opt.iconSize + 2 * opt.pad;
+    screenW = DisplayWidth(display, painter.screen);
+    screenH = DisplayHeight(display, painter.screen);
+    setGeometry();
+
+    /* label font from the config, "path/size" */
+    size_t slash = opt.font.rfind('/');
+    if (slash != std::string::npos)
+    {
+        if (getenv("HOME")) imlib_add_path_to_font_path(getenv("HOME"));
+        int pt = atoi(opt.font.c_str() + slash + 1);
+        if (pt < 6) pt = 10;
+        char small[16];
+        snprintf(small, sizeof(small), "/%d", std::max(pt - 2, 6));
+        font.load(opt.font);
+        smallFont.load(opt.font.substr(0, slash) + small);
+    }
+    if (!font.loaded())
+        std::cout << "Problem load font file. " << opt.font << std::endl;
+
+    createWindow();
+    loadLaunchers();
+
+    if (opt.tray)
+    {
+        tray = new Tray(display, painter.screen);
+        int size = std::min(std::max(opt.iconSize * 2 / 3, 16), height - 8);
+        if (!tray->start(window, painter.visual, painter.depth, painter.colormap,
+                opt.background & 0xffffff, size))
+        {
+            delete tray;
+            tray = NULL;
+        }
+    }
+
+    XSelectInput(display, root, PropertyChangeMask | StructureNotifyMask);
+    std::vector<long> a = property(display, root, "_NET_ACTIVE_WINDOW", 1);
+    active = a.empty() ? 0 : (Window)a[0];
+    order = property(display, root, "_WBAR_TASK_ORDER", 4096); /* before a reload */
+    rebuild();
+    updateStrut();
+    place();
+    XMapRaised(display, window);
+
+    if (opt.autohide)
+        hideAt = nowMs() + 2000; /* show where it is before hiding */
+}
+
+Panel::~Panel()
+{
+    delete tray; /* before the windows it lives in are destroyed */
+    menu.destroy();
+    if (tip) XDestroyWindow(display, tip);
+    if (window) XDestroyWindow(display, window);
+}
+
+void Panel::createWindow()
+{
+    window = painter.createWindow(width, height, false);
+    tip = painter.createWindow(1, 1, true);
+    menu.create();
+
+    XClassHint cls = { (char *)PACKAGE_NAME, (char *)PACKAGE_NAME };
+    XSetClassHint(display, window, &cls);
+    XStoreName(display, window, PACKAGE_NAME);
+
+    /* never take the keyboard focus, so the active window stays known */
+    XWMHints wm;
+    wm.flags = InputHint;
+    wm.input = False;
+    XSetWMHints(display, window, &wm);
+
+    XSizeHints size;
+    size.flags = PPosition | PSize;
+    XSetWMNormalHints(display, window, &size);
+
+    Atom type = atom(display, "_NET_WM_WINDOW_TYPE_DOCK");
+    XChangeProperty(display, window, atom(display, "_NET_WM_WINDOW_TYPE"), XA_ATOM, 32,
+            PropModeReplace, (unsigned char *)&type, 1);
+
+    Atom state[4] = { atom(display, "_NET_WM_STATE_ABOVE"),
+        atom(display, "_NET_WM_STATE_STICKY"), atom(display, "_NET_WM_STATE_SKIP_TASKBAR"),
+        atom(display, "_NET_WM_STATE_SKIP_PAGER") };
+    XChangeProperty(display, window, atom(display, "_NET_WM_STATE"), XA_ATOM, 32,
+            PropModeReplace, (unsigned char *)state, 4);
+
+    long all = 0xFFFFFFFF;
+    XChangeProperty(display, window, atom(display, "_NET_WM_DESKTOP"), XA_CARDINAL, 32,
+            PropModeReplace, (unsigned char *)&all, 1);
+
+    XSelectInput(display, window, ExposureMask | PointerMotionMask | ButtonPressMask
+            | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask);
+}
+
+void Panel::setGeometry()
+{
+    width = screenW * opt.widthPercent / 100;
+    panelX = (screenW - width) / 2;
+}
+
+/* keep maximized windows off the panel; an autohiding panel reserves nothing */
+void Panel::updateStrut()
+{
+    long strut[12] = { 0 };
+    if (!opt.autohide)
+    {
+        int edge = opt.top ? 2 : 3;
+        strut[edge] = height;
+        strut[4 + 2 * edge] = panelX;
+        strut[5 + 2 * edge] = panelX + width - 1;
+    }
+    XChangeProperty(display, window, atom(display, "_NET_WM_STRUT_PARTIAL"), XA_CARDINAL, 32,
+            PropModeReplace, (unsigned char *)strut, 12);
+    XChangeProperty(display, window, atom(display, "_NET_WM_STRUT"), XA_CARDINAL, 32,
+            PropModeReplace, (unsigned char *)strut, 4);
+}
+
+void Panel::place()
+{
+    int y = opt.top ? 0 : screenH - visible;
+    XMoveResizeWindow(display, window, panelX, y, width, visible);
+    placeTray();
+}
+
+/* a sliding top panel shows its lower rows, so the tray moves with them */
+void Panel::placeTray()
+{
+    if (tray)
+        tray->place(trayX, 4 - (opt.top ? height - visible : 0), height - 8);
+}
+
+/* left to right: launchers, tasks ... desktops, tray, clock */
+void Panel::layout()
+{
+    clockW = 0;
+    if (opt.clock && font.loaded())
+    {
+        int tw = 0, th = 0, dw = 0, dh = 0;
+        font.size(clockNow(), tw, th);
+        char day[64] = "";
+        time_t now = time(NULL);
+        strftime(day, sizeof(day), "%a %d %b", localtime(&now));
+        (smallFont.loaded() ? smallFont : font).size(day, dw, dh);
+        clockW = std::max(tw, dw) + 2 * opt.pad + 4;
+    }
+    clockX = width - clockW;
+
+    int trayW = tray ? tray->width() : 0;
+    trayX = clockX - trayW - (clockW ? 0 : opt.pad);
+    deskW = opt.desktops && desktops > 1
+        ? desktops * (DESK_CELL + DESK_GAP) - DESK_GAP + 2 * DESK_MARGIN : 0;
+    deskX = (trayW || clockW ? trayX : width - opt.pad) - deskW;
+    int right = deskW ? deskX : trayW ? trayX : clockX; /* where tasks have to stop */
+
+    int slot = opt.iconSize + 12, x = opt.pad;
+    size_t i = 0;
+    for (; i < items.size() && items[i].launcher >= 0; i++)
+    {
+        items[i].x = x;
+        items[i].w = slot;
+        x += slot + opt.spacing;
+    }
+
+    int tasks = items.size() - i;
+    separatorX = -1;
+    if (tasks && i)
+    {
+        separatorX = x + SEPARATOR / 2 - opt.spacing / 2;
+        x += SEPARATOR;
+    }
+
+    /* many windows: narrow their slots so they stay left of the rest */
+    int spacing = opt.spacing, w = slot;
+    if (tasks && x + tasks * (slot + spacing) > right)
+    {
+        spacing = 0;
+        w = std::max(1, std::min(slot, (right - x) / tasks));
+    }
+    for (; i < items.size(); i++)
+    {
+        items[i].x = x;
+        items[i].w = w;
+        x += w + spacing;
+    }
+
+    placeTray();
+    dirty = true;
+}
+
+int Panel::itemAt(int x) const
+{
+    for (size_t i = 0; i < items.size(); i++)
+        if (x >= items[i].x && x < items[i].x + items[i].w)
+            return i;
+    return -1;
+}
+
+int Panel::deskAt(int x) const
+{
+    if (!deskW || x < deskX + DESK_MARGIN) return -1;
+
+    int number = (x - deskX - DESK_MARGIN) / (DESK_CELL + DESK_GAP);
+    return number < desktops ? number : -1;
+}
+
+/* ---- events ---- */
+
+void Panel::propertyChanged(XPropertyEvent &ev)
+{
+    if (ev.window == root)
+    {
+        if (ev.atom == atom(display, "_NET_ACTIVE_WINDOW"))
+        {
+            std::vector<long> a = property(display, root, "_NET_ACTIVE_WINDOW", 1);
+            active = a.empty() ? 0 : (Window)a[0];
+            dirty = true;
+        }
+        else if (ev.atom == atom(display, "_NET_CLIENT_LIST")
+                || ev.atom == atom(display, "_NET_CURRENT_DESKTOP")
+                || ev.atom == atom(display, "_NET_NUMBER_OF_DESKTOPS"))
+            stale = true;
+        else if (ev.atom == atom(display, "_XROOTPMAP_ID"))
+        {
+            painter.forgetWallpaper();
+            dirty = true;
+        }
+        return;
+    }
+
+    std::map<Window, Client>::iterator c = clients.find(ev.window);
+    if (c == clients.end()) return;
+
+    switch (updateClient(display, ev.window, ev.atom, c->second))
+    {
+    case CONTENTS: stale = true; break;
+    case TITLE: /* only the tooltip shows it */
+        if (hover >= 0 && items[hover].win == ev.window)
+            showTip();
+        break;
+    case NOTHING: break;
+    }
+}
+
+void Panel::motion(XMotionEvent &ev)
+{
+    if (pressed.valid() && pressed.launcher < 0 && (ev.state & Button1Mask))
+    {
+        if (!dragging && abs(ev.x - pressX) > 8)
+        {
+            dragging = true;
+            dirty = true;
+            hideTip();
+        }
+        if (dragging)
+        {
+            dragTo(ev.x);
+            return;
+        }
+    }
+
+    int over = itemAt(ev.x);
+    if (over != hover)
+    {
+        hover = over;
+        dirty = true;
+        showTip();
+    }
+}
+
+void Panel::leave()
+{
+    pointerInside = false;
+    hover = -1;
+    dirty = true;
+    hideTip();
+    if (opt.autohide && !menu.isOpen())
+        hideAt = nowMs() + HIDE_DELAY_MS;
+}
+
+void Panel::release(XButtonEvent &ev)
+{
+    if (ev.button == 3)
+    {
+        if (!dragging)
+            openMenu(itemAt(ev.x), ev.x);
+        return;
+    }
+    if (ev.button != 1) return; /* the middle button does nothing */
+
+    bool inside = ev.y >= 0 && ev.y < height;
+    if (dragging)
+    {
+        saveOrder();
+        if (!inside) leave(); /* dropped away from the panel */
+    }
+    else if (pressedDesk >= 0)
+    {
+        if (inside && deskAt(ev.x) == pressedDesk)
+            switchDesktop(pressedDesk);
+    }
+    else
+    {
+        /* releasing elsewhere cancels the click */
+        int at = itemAt(ev.x);
+        if (inside && at >= 0 && pressed.same(items[at]))
+            click(items[at]);
+    }
+
+    pressed = Item();
+    pressedDesk = -1;
+    dragging = false;
+    dirty = true;
+}
+
+void Panel::handle(XEvent &ev)
+{
+    if (ev.xany.window == menu.window())
+    {
+        int action = menu.handle(ev);
+        if (action == Menu::NOTHING) return;
+
+        /* the pointer may have left the panel while the menu had it */
+        Window r, child;
+        int rx, ry, wx, wy;
+        unsigned int mask;
+        if (!XQueryPointer(display, window, &r, &child, &rx, &ry, &wx, &wy, &mask)
+                || wx < 0 || wy < 0 || wx >= width || wy >= visible)
+            leave();
+        else
+            pointerInside = true;
+
+        if (action != Menu::CLOSED)
+            choose(action);
+        return;
+    }
+
+    bool changed = false, redraw = false;
+    if (tray && tray->handle(ev, changed, redraw))
+    {
+        if (changed) layout();
+        if (redraw) dirty = true;
+        return;
+    }
+
+    /* input refers to the buttons as they are now */
+    if (stale && (ev.type == ButtonPress || ev.type == ButtonRelease || ev.type == MotionNotify))
+        rebuild();
+
+    switch (ev.type)
+    {
+    case Expose:
+        if (ev.xexpose.window == window) dirty = true;
+        break;
+
+    case EnterNotify:
+        pointerInside = true;
+        wantShown = true;
+        hideAt = 0;
+        break;
+
+    case LeaveNotify:
+        /* NotifyInferior: only moved onto a tray icon */
+        if (ev.xcrossing.mode == NotifyNormal && ev.xcrossing.detail != NotifyInferior
+                && !dragging)
+            leave();
+        break;
+
+    case MotionNotify:
+        motion(ev.xmotion);
+        break;
+
+    case ButtonPress:
+        /* the wheel over the switcher steps through the desktops */
+        if ((ev.xbutton.button == 4 || ev.xbutton.button == 5) && deskAt(ev.xbutton.x) >= 0)
+            switchDesktop(desktop + (ev.xbutton.button == 4 ? -1 : 1));
+
+        if (ev.xbutton.button == 1)
+        {
+            int at = itemAt(ev.xbutton.x);
+            pressed = at >= 0 ? items[at] : Item();
+            pressedDesk = deskAt(ev.xbutton.x);
+            pressX = ev.xbutton.x;
+            dragging = false;
+            dirty = true;
+            hideTip();
+        }
+        break;
+
+    case ButtonRelease:
+        release(ev.xbutton);
+        break;
+
+    case ConfigureNotify: /* screen resolution changed */
+        if (ev.xconfigure.window == root
+                && (ev.xconfigure.width != screenW || ev.xconfigure.height != screenH))
+        {
+            screenW = ev.xconfigure.width;
+            screenH = ev.xconfigure.height;
+            menu.close();
+            painter.forgetWallpaper();
+            setGeometry();
+            layout();
+            updateStrut();
+            place();
+        }
+        break;
+
+    case PropertyNotify:
+        propertyChanged(ev.xproperty);
+        break;
+    }
+}
+
+void Panel::run()
+{
+    while (!quit)
+    {
+        /* take every waiting event, then rebuild and draw once */
+        while (!quit && XPending(display))
+        {
+            XEvent ev;
+            XNextEvent(display, &ev);
+            handle(ev);
+        }
+
+        long long now = nowMs();
+        if (hideAt && now >= hideAt)
+        {
+            hideAt = 0;
+            if (!pointerInside) wantShown = false;
+        }
+
+        /* autohide animation */
+        int target = wantShown ? height : HIDDEN_ROWS;
+        if (visible != target)
+        {
+            int step = std::max(height / 8, 1);
+            visible = visible < target ? std::min(visible + step, target)
+                                       : std::max(visible - step, target);
+            if (!wantShown) hideTip();
+            place();
+            dirty = true;
+        }
+
+        if (stale)
+            rebuild();
+        if (opt.clock && wantShown && clockText != clockNow())
+            layout();
+        if (dirty)
+            draw();
+        XFlush(display);
+
+        if (XPending(display)) continue;
+
+        long wait = visible != target ? 15 : 1000;
+        if (hideAt)
+            wait = std::min(wait, std::max(1L, (long)(hideAt - now)));
+
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(ConnectionNumber(display), &fds);
+        struct timeval tv = { wait / 1000, (wait % 1000) * 1000 };
+        /* with nothing to wake up for, sleep until something happens */
+        bool idle = visible == target && !hideAt && !(opt.clock && wantShown);
+        select(ConnectionNumber(display) + 1, &fds, NULL, NULL, idle ? NULL : &tv);
+    }
+}
