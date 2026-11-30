@@ -101,6 +101,7 @@ public:
 private:
     XImage *wallpaper; /* the part last kept, may be NULL */
     bool kept;
+    std::vector<unsigned int> mixed; /* reused: canvas over wallpaper */
     int wallX, wallY, wallW, wallH;
 
     XImage *readWallpaper(int x, int y, int w, int h);

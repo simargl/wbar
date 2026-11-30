@@ -21,5 +21,7 @@ std::vector<Entry> readConfig(const std::string &file);
 /* append a launcher; remove launcher number index (0 is the first one) */
 bool addLauncher(const std::string &file, const Entry &entry);
 bool removeLauncher(const std::string &file, size_t index);
+/* launcher number from goes to place to, those between shift by one */
+bool moveLauncher(const std::string &file, size_t from, size_t to);
 
 #endif

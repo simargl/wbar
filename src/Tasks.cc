@@ -138,21 +138,38 @@ void Panel::rebuild()
         menu.close();
 }
 
-/* move the dragged task to the place of the one under the pointer */
+/* move one element, those between shifting to make room */
+template <class T> static void moveTo(T from, T to)
+{
+    if (from < to)
+        std::rotate(from, from + 1, to + 1);
+    else
+        std::rotate(to, from, from + 1);
+}
+
+/* move the dragged button to the place of the one under the pointer; pinned
+ * buttons and tasks each stay on their side of the separator */
 void Panel::dragTo(int x)
 {
     int at = itemAt(x);
-    if (at < 0 || items[at].launcher >= 0 || items[at].win == pressed.win) return;
+    if (at < 0 || items[at].same(pressed)
+            || (items[at].launcher >= 0) != (pressed.launcher >= 0))
+        return;
+
+    if (pressed.launcher >= 0)
+    {
+        moveTo(launchers.begin() + pressed.launcher, launchers.begin() + items[at].launcher);
+        pressed.launcher = items[at].launcher;
+        rebuild();
+        return;
+    }
 
     std::vector<long>::iterator from = std::find(order.begin(), order.end(), (long)pressed.win);
     std::vector<long>::iterator to = std::find(order.begin(), order.end(), (long)items[at].win);
     if (from == order.end() || to == order.end()) return;
 
     /* rotating keeps the windows of other desktops where they are */
-    if (from < to)
-        std::rotate(from, from + 1, to + 1);
-    else
-        std::rotate(to, from, from + 1);
+    moveTo(from, to);
     rebuild();
 }
 
@@ -163,6 +180,18 @@ void Panel::saveOrder()
     XChangeProperty(display, root, atom(display, "_WBAR_TASK_ORDER"), XA_WINDOW, 32,
             PropModeReplace, (unsigned char *)(order.empty() ? &none : &order[0]),
             order.size());
+}
+
+/* pinned buttons keep their order in the config file */
+void Panel::saveLaunchers()
+{
+    if (pressed.launcher == pressedLauncher
+            || moveLauncher(opt.configFile, pressedLauncher, pressed.launcher))
+        return;
+
+    std::cout << "Error save config in " << opt.configFile << std::endl;
+    loadLaunchers();
+    stale = true;
 }
 
 /* ---- actions ---- */

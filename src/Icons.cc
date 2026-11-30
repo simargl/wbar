@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <iostream>
-#include <map>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -99,22 +98,14 @@ std::string themeIcon(const std::string &name, int size)
     return access(path.c_str(), R_OK) == 0 ? path : "";
 }
 
-/* the icon file named by the application's desktop entry, or "". Searching
- * reads every entry, so the answer is remembered. */
+/* the icon file named by the application's desktop entry, or "" */
 static std::string desktopIcon(const std::vector<std::string> &names, int size)
 {
-    if (names.empty()) return "";
-
-    static std::map<std::vector<std::string>, std::string> known;
-    std::map<std::vector<std::string>, std::string>::iterator found = known.find(names);
-    if (found != known.end()) return found->second;
-
-    std::string path;
     Entry entry;
-    if (findDesktopEntry(names, entry))
-        path = !entry.icon.empty() && entry.icon[0] == '/'
-                ? entry.icon : themeIcon(entry.icon, size);
-    return known[names] = path;
+    if (names.empty() || !findDesktopEntry(names, entry))
+        return "";
+    return !entry.icon.empty() && entry.icon[0] == '/'
+            ? entry.icon : themeIcon(entry.icon, size);
 }
 
 Bitmap windowIcon(Display *dpy, Window w, const std::vector<std::string> &names, int size)

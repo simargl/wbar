@@ -3,7 +3,8 @@
 
 /* measures shared by layout and drawing */
 #define HIDDEN_ROWS 2        /* strip left at the edge by autohide */
-#define SEPARATOR 14         /* between launchers and tasks */
+#define BUTTON_ROOM 16       /* width of a button beyond its icon */
+#define EDGE 8               /* beside the first and last button */
 #define DESK_CELL 22         /* desktop switcher buttons */
 #define DESK_GAP 4
 #define DESK_MARGIN 6

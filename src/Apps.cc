@@ -3,6 +3,7 @@
 #include <fstream>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "Apps.h"
 
@@ -41,57 +42,91 @@ static std::string cleanExec(const std::string &exec)
     return out;
 }
 
+/* what the panel needs of a .desktop file */
+struct DesktopFile
+{
+    std::string file, wmclass; /* lower case, to match window classes */
+    std::string name, command, icon;
+};
+
+static void readDesktopDir(const std::string &path, std::vector<DesktopFile> &all)
+{
+    DIR *dir = opendir(path.c_str());
+    if (!dir) return;
+
+    while (struct dirent *entry = readdir(dir))
+    {
+        std::string file = entry->d_name;
+        if (file.size() < 9 || file.compare(file.size() - 8, 8, ".desktop")) continue;
+
+        std::vector<std::string> lines = readLines(path + "/" + file);
+        DesktopFile d;
+        std::string exec, terminal;
+        bool inside = false;
+        for (size_t n = 0; n < lines.size(); n++)
+        {
+            const std::string &l = lines[n];
+            if (!l.empty() && l[0] == '[') inside = l.compare(0, 15, "[Desktop Entry]") == 0;
+            if (!inside) continue;
+            if (!l.compare(0, 5, "Name=")) d.name = l.substr(5);
+            if (!l.compare(0, 5, "Exec=")) exec = l.substr(5);
+            if (!l.compare(0, 5, "Icon=")) d.icon = l.substr(5);
+            if (!l.compare(0, 15, "StartupWMClass=")) d.wmclass = lower(l.substr(15));
+            if (!l.compare(0, 9, "Terminal=")) terminal = l.substr(9);
+        }
+
+        if (exec.empty() || terminal == "true") continue;
+        d.file = lower(file.substr(0, file.size() - 8));
+        d.command = cleanExec(exec);
+        all.push_back(d);
+    }
+    closedir(dir);
+}
+
+static const std::vector<DesktopFile> &desktopFiles()
+{
+    static std::vector<DesktopFile> all;
+    static std::vector<time_t> read; /* the folders' times when read */
+
+    const char *home = getenv("HOME");
+    std::string dirs[3] = { std::string(home ? home : "") + "/.local/share/applications",
+        "/usr/local/share/applications", "/usr/share/applications" };
+
+    std::vector<time_t> times;
+    for (int d = 0; d < 3; d++)
+    {
+        struct stat st;
+        times.push_back(stat(dirs[d].c_str(), &st) ? 0 : st.st_mtime);
+    }
+    if (times != read)
+    {
+        read = times;
+        all.clear();
+        for (int d = 0; d < 3; d++)
+            readDesktopDir(dirs[d], all);
+    }
+    return all;
+}
+
 static bool matches(const std::vector<std::string> &classes, const std::string &name)
 {
     for (size_t i = 0; i < classes.size(); i++)
-        if (!classes[i].empty() && lower(name) == classes[i])
+        if (!classes[i].empty() && name == classes[i])
             return true;
     return false;
 }
 
 bool findDesktopEntry(const std::vector<std::string> &classes, Entry &pin)
 {
-    const char *home = getenv("HOME");
-    std::string dirs[3] = { std::string(home ? home : "") + "/.local/share/applications",
-        "/usr/local/share/applications", "/usr/share/applications" };
-
-    for (int d = 0; d < 3; d++)
-    {
-        DIR *dir = opendir(dirs[d].c_str());
-        if (!dir) continue;
-
-        while (struct dirent *entry = readdir(dir))
+    const std::vector<DesktopFile> &all = desktopFiles();
+    for (size_t i = 0; i < all.size(); i++)
+        if (matches(classes, all[i].file) || matches(classes, all[i].wmclass))
         {
-            std::string file = entry->d_name;
-            if (file.size() < 9 || file.compare(file.size() - 8, 8, ".desktop")) continue;
-
-            std::vector<std::string> lines = readLines(dirs[d] + "/" + file);
-            std::string name, exec, icon, wmclass, terminal;
-            bool inside = false;
-            for (size_t n = 0; n < lines.size(); n++)
-            {
-                const std::string &l = lines[n];
-                if (!l.empty() && l[0] == '[') inside = l.compare(0, 15, "[Desktop Entry]") == 0;
-                if (!inside) continue;
-                if (!l.compare(0, 5, "Name=")) name = l.substr(5);
-                if (!l.compare(0, 5, "Exec=")) exec = l.substr(5);
-                if (!l.compare(0, 5, "Icon=")) icon = l.substr(5);
-                if (!l.compare(0, 15, "StartupWMClass=")) wmclass = l.substr(15);
-                if (!l.compare(0, 9, "Terminal=")) terminal = l.substr(9);
-            }
-
-            if (exec.empty() || terminal == "true") continue;
-            if (matches(classes, file.substr(0, file.size() - 8)) || matches(classes, wmclass))
-            {
-                pin.command = cleanExec(exec);
-                pin.title = name;
-                pin.icon = icon;
-                closedir(dir);
-                return true;
-            }
+            pin.command = all[i].command;
+            pin.title = all[i].name;
+            pin.icon = all[i].icon;
+            return true;
         }
-        closedir(dir);
-    }
     return false;
 }
 

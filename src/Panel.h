@@ -15,12 +15,12 @@ struct Options
     int iconSize, pad, spacing;
     int widthPercent;            /* of the screen, centered */
     unsigned long background;    /* 0xAARRGGBB */
-    bool top, taskbar, clock, autohide, reload, tray, desktops;
+    bool top, centered, taskbar, clock, autohide, reload, tray, desktops;
     std::string font;            /* "path/size" without .ttf */
     std::string configFile;
 
-    Options() : iconSize(36), pad(8), spacing(6), widthPercent(100),
-        background(0xb41e1e24UL), top(false), taskbar(false), clock(false),
+    Options() : iconSize(34), pad(7), spacing(4), widthPercent(60),
+        background(0xe6202020UL), top(false), centered(false), taskbar(false), clock(false),
         autohide(false), reload(true), tray(false), desktops(false) {}
 };
 
@@ -70,7 +70,7 @@ private:
     int screenW, screenH;
     int panelX;
     int visible;                 /* rows on screen, less while hidden */
-    int separatorX, deskX, deskW, trayX, clockX, clockW;
+    int deskX, deskW, trayX, clockX, clockW;
 
     /* what is shown */
     std::vector<Launcher> launchers;
@@ -86,6 +86,7 @@ private:
     int hover;                   /* index into items, -1 for none */
     Item pressed;
     int pressedDesk, pressX;
+    int pressedLauncher;         /* its place before it was dragged */
     bool dragging, pointerInside, wantShown, quit;
     long long hideAt;
     Item menuItem;
@@ -118,6 +119,7 @@ private:
     void rebuild();
     void dragTo(int x);
     void saveOrder();
+    void saveLaunchers();
     void request(Window w, const char *message, long a = 0, long b = 0, long c = 0);
     void activate(Window w);
     void click(const Item &item);

@@ -161,3 +161,40 @@ bool removeLauncher(const std::string &file, size_t index)
     return writeLines(file, kept);
 }
 
+bool moveLauncher(const std::string &file, size_t from, size_t to)
+{
+    std::vector<std::string> lines = readLines(file);
+    std::vector<Block> all = blocks(lines);
+    if (from + 1 >= all.size() || to + 1 >= all.size()) return false;
+
+    /* which block's text goes to each place */
+    std::vector<size_t> source;
+    for (size_t b = 0; b < all.size(); b++)
+        source.push_back(b);
+    source.erase(source.begin() + from + 1);
+    source.insert(source.begin() + to + 1, from + 1);
+
+    /* only the entries' own lines move: comments and blank lines stay */
+    std::vector<std::string> moved;
+    size_t b = 0, k = 0; /* the next entry line is line k of block b */
+    for (size_t n = 0; n < lines.size(); n++)
+    {
+        if (b == all.size() || n != all[b].lines[k])
+        {
+            moved.push_back(lines[n]);
+            continue;
+        }
+        if (k == 0)
+        {
+            const std::vector<size_t> &text = all[source[b]].lines;
+            for (size_t i = 0; i < text.size(); i++)
+                moved.push_back(lines[text[i]]);
+        }
+        if (++k == all[b].lines.size())
+        {
+            b++;
+            k = 0;
+        }
+    }
+    return writeLines(file, moved);
+}

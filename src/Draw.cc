@@ -5,7 +5,7 @@
 #include "Panel.h"
 #include "Layout.h"
 
-#define ACCENT 0xff4c9bffU
+#define ACCENT 0xff4cc2ffU   /* of Windows 11, dark */
 
 static std::string timeText(const char *format)
 {
@@ -23,24 +23,35 @@ void Panel::drawItem(const Item &it, int index)
 
     bool minimized = client && client->minimized;
     bool focused = it.win && it.win == active && !minimized;
-    int boxY = 3, boxH = height - 6;
+    int boxY = 4, boxH = height - 8;
+    bool held = pressed.same(it);
 
-    if (focused)
-        canvas.rect(it.x, boxY, it.w, boxH, 0x38ffffffU, 6);
-    if (pressed.same(it))
-        canvas.rect(it.x, boxY, it.w, boxH, dragging ? 0x50ffffffU : 0x40000000U, 6);
+    /* a faint plate with a lighter top edge: under the pointer and for the
+     * active window */
+    unsigned int plate = 0;
+    if (held)
+        plate = dragging ? 0x24ffffffU : 0x0affffffU;
     else if (index == hover)
-        canvas.rect(it.x, boxY, it.w, boxH, 0x24ffffffU, 6);
+        plate = focused ? 0x14ffffffU : 0x0fffffffU;
+    else if (focused)
+        plate = 0x19ffffffU;
+    if (plate)
+    {
+        canvas.rect(it.x, boxY, it.w, boxH, plate, 4);
+        canvas.rect(it.x + 3, boxY, it.w - 6, 1, 0x0cffffffU);
+    }
 
     const Bitmap &icon = it.launcher >= 0 ? launchers[it.launcher].icon : found->second.icon;
+
     if (!icon.empty())
     {
         /* icons already have the right size; only crowding rescales */
         int side = std::min(opt.iconSize, std::max(it.w - 2, 1));
+        if (held && !dragging)
+            side = std::max(side - side / 6, 1); /* pushed in */
         int big = std::max(icon.w, icon.h);
         int w = std::max(1, icon.w * side / big), h = std::max(1, icon.h * side / big);
-        canvas.image(icon, it.x + (it.w - w) / 2, (height - h) / 2, w, h,
-                minimized ? 140 : 255);
+        canvas.image(icon, it.x + (it.w - w) / 2, (height - h) / 2, w, h, 255);
     }
     else
     {
@@ -49,12 +60,12 @@ void Panel::drawItem(const Item &it, int index)
         font.draw(canvas, label.substr(0, 1), it.x + it.w / 2 - 4, height / 2 - 8, 0xffffffffU);
     }
 
-    /* running window: a short mark at the screen edge, long and colored if active */
+    /* running window: a small pill at the screen edge, wide and colored if active */
     if (it.win)
     {
-        int len = std::min(focused ? 20 : 8, it.w);
-        canvas.rect(it.x + (it.w - len) / 2, opt.top ? 0 : height - 3, len, 3,
-                focused ? ACCENT : 0xb0ffffffU, 1);
+        int len = std::min(focused ? 16 : 6, it.w);
+        canvas.rect(it.x + (it.w - len) / 2, opt.top ? 1 : height - 4, len, 3,
+                focused ? ACCENT : 0xff9a9a9aU, 1);
     }
 }
 
@@ -69,7 +80,9 @@ void Panel::drawDesktops()
     for (int i = 0; i < desktops; i++)
     {
         int x = deskX + DESK_MARGIN + i * (DESK_CELL + DESK_GAP);
-        canvas.rect(x, y, DESK_CELL, side, i == desktop ? ACCENT : 0x28ffffffU, 5);
+        canvas.rect(x, y, DESK_CELL, side, i == desktop ? 0x30ffffffU : 0x0fffffffU, 4);
+        if (i == desktop)
+            canvas.rect(x + (DESK_CELL - 10) / 2, y + side - 3, 10, 2, ACCENT, 1);
 
         char number[16];
         snprintf(number, sizeof(number), "%d", i + 1);
@@ -106,11 +119,9 @@ void Panel::draw()
     {
         /* a panel narrower than the screen gets rounded free corners: the
          * rectangle runs past the screen edge, which squares off that side */
-        int radius = width < screenW ? 12 : 0;
+        int radius = width < screenW ? 8 : 0;
         canvas.rect(0, opt.top ? -radius : 0, width, height + radius, opt.background, radius);
-        canvas.rect(radius, opt.top ? height - 1 : 0, width - 2 * radius, 1, 0x30ffffffU);
-        if (separatorX >= 0)
-            canvas.rect(separatorX, opt.pad, 1, height - 2 * opt.pad, 0x50ffffffU);
+        canvas.rect(radius, opt.top ? height - 1 : 0, width - 2 * radius, 1, 0x18ffffffU);
 
         for (size_t i = 0; i < items.size(); i++)
             drawItem(items[i], i);
@@ -143,19 +154,32 @@ void Panel::showTip()
     int tw = 0, th = 0;
     font.size(text, tw, th);
 
-    /* shorten long window titles without cutting a UTF-8 character */
-    while (tw > 360 && !text.empty())
+    /* shorten long window titles without cutting a UTF-8 character: look for
+     * the longest start that still fits */
+    if (tw > 360)
     {
-        size_t n = text.size() - 1;
-        while (n > 0 && (text[n] & 0xc0) == 0x80) n--;
-        text.erase(n);
-        font.size(text + "...", tw, th);
+        std::vector<size_t> ends; /* where characters start */
+        for (size_t n = 0; n < label.size(); n++)
+            if ((label[n] & 0xc0) != 0x80)
+                ends.push_back(n);
+
+        size_t low = 0, high = ends.empty() ? 0 : ends.size() - 1;
+        while (low < high)
+        {
+            size_t middle = (low + high + 1) / 2;
+            font.size(label.substr(0, ends[middle]) + "...", tw, th);
+            if (tw <= 360)
+                low = middle;
+            else
+                high = middle - 1;
+        }
+        text = label.substr(0, ends.empty() ? 0 : ends[low]) + "...";
+        font.size(text, tw, th);
     }
-    if (text != label) text += "...";
 
     Canvas c;
     c.reset(tw + 16, th + 8);
-    c.rect(0, 0, c.w, c.h, 0xe61e1e24U, painter.composited ? 6 : 0);
+    c.rect(0, 0, c.w, c.h, 0xf62c2c2cU, painter.composited ? 4 : 0);
     font.draw(c, text, 8, 4, 0xffffffffU);
 
     const Item &it = items[hover];

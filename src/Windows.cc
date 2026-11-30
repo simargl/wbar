@@ -82,10 +82,18 @@ Change updateClient(Display *dpy, Window w, Atom what, Client &c)
         return TITLE;
     }
 
-    if (what == atom(dpy, "_NET_WM_STATE") || what == atom(dpy, "_NET_WM_WINDOW_TYPE"))
+    if (what == atom(dpy, "_NET_WM_STATE") || what == atom(dpy, "_NET_WM_WINDOW_TYPE")
+            || what == atom(dpy, "_NET_WM_DESKTOP"))
+    {
+        /* window managers set many states which the panel doesn't show */
+        bool listed = c.listed, minimized = c.minimized, maximized = c.maximized;
+        long desktop = c.desktop;
         readState(dpy, w, c);
-    else if (what == atom(dpy, "_NET_WM_DESKTOP"))
         readDesktop(dpy, w, c);
+        if (listed == c.listed && minimized == c.minimized && maximized == c.maximized
+                && desktop == c.desktop)
+            return NOTHING;
+    }
     else if (what == XA_WM_CLASS || what == atom(dpy, "_NET_WM_PID"))
     {
         c.apps = appNames(dpy, w);

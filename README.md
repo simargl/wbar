@@ -40,7 +40,7 @@ The **first entry** sets up the panel:
 
 ```
 i: unused
-c: wbar --width 60 --taskbar --desktops --tray --clock --isize 36 --pad 8 --idist 6
+c: wbar --taskbar --desktops --tray --clock
 t: /usr/share/fonts/TTF/Inter/Inter-Medium/10
 ```
 
@@ -72,11 +72,12 @@ The default config uses paths and commands that may not exist on your system, in
 | `--clock` | Clock at the right end | |
 | `--autohide` | Slide away until the pointer touches the screen edge; reserves no space | |
 | `--pos top` | Put the panel at the top | bottom |
-| `--width N` | Width in percent of the screen (20-100), centered | 100 |
-| `--isize N` | Icon size | 36 |
-| `--pad N` | Room above and below the icons | 8 |
-| `--idist N` | Space between icons | 6 |
-| `--bg 0xAARRGGBB` | Panel color and opacity | `0xb41e1e24` |
+| `--align center` | Put the buttons in the middle instead of at the left | left |
+| `--width N` | Width in percent of the screen (20-100), centered | 60 |
+| `--isize N` | Icon size | 34 |
+| `--pad N` | Room above and below the icons | 7 |
+| `--idist N` | Space between buttons | 4 |
+| `--bg 0xAARRGGBB` | Panel color and opacity | `0xe6202020` |
 | `--noreload` | No "Reload panel" in the menu | |
 | `--config FILE` | Use another config file | `~/.wbar` |
 | `--help`, `--version` | Show help or version | |
@@ -87,7 +88,7 @@ Options given on the command line replace the whole `c:` line of the first entry
 
 Real transparency needs a compositor, for example `picom`. Without one the panel blends itself over the wallpaper only.
 
-A running window has a short mark at the screen edge; the active window has a longer blue mark and a highlight. Left click activates a window, or minimizes it if it is already active. Middle click does nothing. Drag a window's icon sideways to reorder it; the order lasts until you log out.
+The style follows the dark Windows 11 taskbar: 48 pixels high, with 34 pixel icons. The panel takes 60% of the screen width and the buttons start at its left. A running window has a small grey pill under it; the active window has a wider blue one and a highlight. Left click activates a window, or minimizes it if it is already active. Middle click does nothing. Drag a window's icon sideways to reorder it; the order lasts until you log out. Pinned apps can be dragged among themselves too, and their order is saved in `~/.wbar`.
 
 Right click opens a menu:
 
@@ -118,6 +119,10 @@ The command and icon come from the app's `.desktop` file when one matches, other
 ### Icons
 
 A window gets the icon named by its application's `.desktop` file, the same one a pinned button shows. Windows without a matching file use the icon they provide themselves.
+
+## Hover effect
+
+The button under the pointer gets a faint rounded highlight, and its icon shrinks slightly while pressed.
 
 ## Mouse
 

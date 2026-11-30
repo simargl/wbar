@@ -24,7 +24,11 @@ void Canvas::blend(int x, int y, unsigned int argb, int coverage)
 {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
 
-    over(px[(size_t)y * w + x], premultiply(argb, coverage));
+    unsigned int &dst = px[(size_t)y * w + x];
+    if (coverage == 255 && argb >= 0xff000000U)
+        dst = argb; /* opaque: nothing to mix */
+    else if (argb >> 24)
+        over(dst, premultiply(argb, coverage));
 }
 
 void Canvas::rect(int x, int y, int rw, int rh, unsigned int argb, int radius)
@@ -40,8 +44,21 @@ void Canvas::rect(int x, int y, int rw, int rh, unsigned int argb, int radius)
             inset++;
 
         int from = std::max(x + inset, 0), to = std::min(x + rw - inset, w);
-        for (int i = from; i < to; i++)
-            over(px[(size_t)(y + j) * w + i], src);
+        if (from >= to) continue;
+
+        /* neighbors are mostly alike, so one mixing serves a whole run */
+        unsigned int *p = &px[(size_t)(y + j) * w + from], *end = p + (to - from);
+        unsigned int before = *p, after = before;
+        over(after, src);
+        for (; p < end; p++)
+        {
+            if (*p != before)
+            {
+                before = after = *p;
+                over(after, src);
+            }
+            *p = after;
+        }
     }
 }
 
@@ -81,9 +98,9 @@ const TextFont::Mask &TextFont::mask(const std::string &text)
     int w = 0, h = 0;
     imlib_context_set_font(font);
     imlib_get_text_size(text.c_str(), &w, &h);
+    if (w <= 0 || h <= 0 || w > 4096) return m;
     m.w = w;
     m.h = h;
-    if (w <= 0 || h <= 0 || w > 4096) return m; /* measured only */
 
     Imlib_Image img = imlib_create_image(w, h);
     imlib_context_set_image(img);
@@ -101,11 +118,13 @@ const TextFont::Mask &TextFont::mask(const std::string &text)
     return m;
 }
 
+/* measuring is cheap, so it renders nothing */
 void TextFont::size(const std::string &text, int &w, int &h)
 {
-    const Mask &m = mask(text);
-    w = m.w;
-    h = m.h;
+    w = h = 0;
+    if (!font || text.empty()) return;
+    imlib_context_set_font(font);
+    imlib_get_text_size(text.c_str(), &w, &h);
 }
 
 void TextFont::draw(Canvas &c, const std::string &text, int x, int y, unsigned int argb)
@@ -212,7 +231,6 @@ void Painter::present(Window w, const Canvas &c, int sy, int rows, int screenX, 
     if (rows <= 0) return;
     const unsigned int *pixels = &c.px[(size_t)sy * c.w];
 
-    std::vector<unsigned int> mixed;
     if (!composited || depth != 32)
     {
         /* no compositor: fake the transparency over the wallpaper */
@@ -230,14 +248,35 @@ void Painter::present(Window w, const Canvas &c, int sy, int rows, int screenX, 
             wallH = rows;
         }
 
+        /* XGetPixel is slow; the usual 32 bit image can be read directly */
+        int one = 1;
+        bool direct = back && back->bits_per_pixel == 32
+                && back->byte_order == (*(char *)&one ? LSBFirst : MSBFirst);
+
         mixed.resize((size_t)c.w * rows);
         for (int j = 0; j < rows; j++)
+        {
+            const unsigned int *from = pixels + (size_t)j * c.w;
+            unsigned int *to = &mixed[(size_t)j * c.w];
+            if (direct)
+            {
+                const unsigned int *wall = (const unsigned int *)(back->data
+                        + j * back->bytes_per_line);
+                for (int i = 0; i < c.w; i++)
+                {
+                    unsigned int res = wall[i] | 0xff000000U;
+                    over(res, from[i]);
+                    to[i] = res;
+                }
+                continue;
+            }
             for (int i = 0; i < c.w; i++)
             {
                 unsigned int res = (back ? XGetPixel(back, i, j) : 0x303036) | 0xff000000U;
-                over(res, pixels[(size_t)j * c.w + i]);
-                mixed[(size_t)j * c.w + i] = res;
+                over(res, from[i]);
+                to[i] = res;
             }
+        }
         if (!keep && back) XDestroyImage(back);
         pixels = &mixed[0];
     }

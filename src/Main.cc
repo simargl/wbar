@@ -30,10 +30,11 @@ static void usage()
         "  --clock           clock at the right end\n"
         "  --autohide        hide until the pointer touches the screen edge\n"
         "  --pos top|bottom  screen edge (default bottom)\n"
-        "  --width N         percent of the screen width (default 100)\n"
-        "  --isize N         icon size (default 36)\n"
-        "  --pad N           room above and below the icons (default 8)\n"
-        "  --idist N         space between icons (default 6)\n"
+        "  --align center|left  where the buttons are (default left)\n"
+        "  --width N         percent of the screen width (default 60)\n"
+        "  --isize N         icon size (default 34)\n"
+        "  --pad N           room above and below the icons (default 7)\n"
+        "  --idist N         space between buttons (default 4)\n"
         "  --bg 0xAARRGGBB   color and opacity\n"
         "  --noreload        no reload in the menu\n"
         "  --help, --version\n"
@@ -65,6 +66,7 @@ static void parse(const std::vector<std::string> &args, Options &opt)
         else if (name == "--autohide") opt.autohide = true;
         else if (name == "--noreload") opt.reload = false;
         else if (name == "--pos") opt.top = value == "top";
+        else if (name == "--align") opt.centered = value == "center";
         else if (name == "--width") opt.widthPercent = atoi(value.c_str());
         else if (name == "--isize") opt.iconSize = atoi(value.c_str());
         else if (name == "--pad") opt.pad = atoi(value.c_str());

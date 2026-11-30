@@ -29,9 +29,9 @@ static std::string clockNow()
 
 Panel::Panel(const Options &options, char **argv)
     : opt(options), restartArgv(argv), display(NULL), root(None), window(None), tip(None),
-      menu(painter, font), tray(NULL), separatorX(-1), deskX(0), deskW(0), trayX(0),
+      menu(painter, font), tray(NULL), deskX(0), deskW(0), trayX(0),
       clockX(0), clockW(0), active(0), desktops(1), desktop(0), stale(true), dirty(true),
-      hover(-1), pressedDesk(-1), pressX(0), dragging(false), pointerInside(false),
+      hover(-1), pressedDesk(-1), pressX(0), pressedLauncher(-1), dragging(false), pointerInside(false),
       wantShown(true), quit(false), hideAt(0)
 {
     opt.iconSize = std::min(std::max(opt.iconSize, 8), 256);
@@ -185,7 +185,7 @@ void Panel::layout()
         time_t now = time(NULL);
         strftime(day, sizeof(day), "%a %d %b", localtime(&now));
         (smallFont.loaded() ? smallFont : font).size(day, dw, dh);
-        clockW = std::max(tw, dw) + 2 * opt.pad + 4;
+        clockW = std::max(tw, dw) + 20;
     }
     clockX = width - clockW;
 
@@ -196,35 +196,25 @@ void Panel::layout()
     deskX = (trayW || clockW ? trayX : width - opt.pad) - deskW;
     int right = deskW ? deskX : trayW ? trayX : clockX; /* where tasks have to stop */
 
-    int slot = opt.iconSize + 12, x = opt.pad;
-    size_t i = 0;
-    for (; i < items.size() && items[i].launcher >= 0; i++)
-    {
-        items[i].x = x;
-        items[i].w = slot;
-        x += slot + opt.spacing;
-    }
-
-    int tasks = items.size() - i;
-    separatorX = -1;
-    if (tasks && i)
-    {
-        separatorX = x + SEPARATOR / 2 - opt.spacing / 2;
-        x += SEPARATOR;
-    }
-
-    /* many windows: narrow their slots so they stay left of the rest */
+    /* the buttons, pinned ones first: in the middle of the panel unless that
+     * would run into what is on the right */
+    int count = items.size(), slot = opt.iconSize + BUTTON_ROOM;
     int spacing = opt.spacing, w = slot;
-    if (tasks && x + tasks * (slot + spacing) > right)
+    int room = right - 2 * EDGE;
+    if (count && count * (slot + spacing) - spacing > room)
     {
+        /* too many: narrow them */
         spacing = 0;
-        w = std::max(1, std::min(slot, (right - x) / tasks));
+        w = std::max(1, std::min(slot, room / count));
     }
-    for (; i < items.size(); i++)
+    int total = count ? count * (w + spacing) - spacing : 0;
+    int x = EDGE;
+    if (opt.centered)
+        x = std::max(EDGE, std::min((width - total) / 2, right - EDGE - total));
+    for (int i = 0; i < count; i++, x += w + spacing)
     {
         items[i].x = x;
         items[i].w = w;
-        x += w + spacing;
     }
 
     placeTray();
@@ -256,8 +246,9 @@ void Panel::propertyChanged(XPropertyEvent &ev)
         if (ev.atom == atom(display, "_NET_ACTIVE_WINDOW"))
         {
             std::vector<long> a = property(display, root, "_NET_ACTIVE_WINDOW", 1);
-            active = a.empty() ? 0 : (Window)a[0];
-            dirty = true;
+            Window now = a.empty() ? 0 : (Window)a[0];
+            if (now != active) dirty = true;
+            active = now;
         }
         else if (ev.atom == atom(display, "_NET_CLIENT_LIST")
                 || ev.atom == atom(display, "_NET_CURRENT_DESKTOP")
@@ -287,7 +278,7 @@ void Panel::propertyChanged(XPropertyEvent &ev)
 
 void Panel::motion(XMotionEvent &ev)
 {
-    if (pressed.valid() && pressed.launcher < 0 && (ev.state & Button1Mask))
+    if (pressed.valid() && (ev.state & Button1Mask))
     {
         if (!dragging && abs(ev.x - pressX) > 8)
         {
@@ -334,7 +325,10 @@ void Panel::release(XButtonEvent &ev)
     bool inside = ev.y >= 0 && ev.y < height;
     if (dragging)
     {
-        saveOrder();
+        if (pressed.launcher >= 0)
+            saveLaunchers();
+        else
+            saveOrder();
         if (!inside) leave(); /* dropped away from the panel */
     }
     else if (pressedDesk >= 0)
@@ -424,6 +418,7 @@ void Panel::handle(XEvent &ev)
             pressed = at >= 0 ? items[at] : Item();
             pressedDesk = deskAt(ev.xbutton.x);
             pressX = ev.xbutton.x;
+            pressedLauncher = pressed.launcher;
             dragging = false;
             dirty = true;
             hideTip();
