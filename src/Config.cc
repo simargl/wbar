@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <fstream>
 #include <iostream>
 #include <stdio.h>
@@ -70,25 +71,44 @@ static std::vector<Block> blocks(const std::vector<std::string> &lines)
     return all;
 }
 
-std::string userConfig()
+std::string configDir()
 {
-    const char *home = getenv("HOME");
-    std::string path = std::string(home ? home : ".") + "/.wbar";
+    const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+    std::string base = xdg && xdg[0] == '/' ? xdg : std::string(home ? home : ".") + "/.config";
+    return base + "/wbar";
+}
 
-    struct stat st;
-    if (stat(path.c_str(), &st))
+static bool makeDirs(const std::string &path)
+{
+    for (size_t at = 1; at <= path.size(); at++)
+        if (at == path.size() || path[at] == '/')
+            if (mkdir(path.substr(0, at).c_str(), 0755) && errno != EEXIST)
+                return false;
+    return true;
+}
+
+void prepareConfig(const std::string &dir)
+{
+    if (!makeDirs(dir))
     {
-        /* never leave an empty ~/.wbar behind */
-        std::ifstream src(DEFAULT_CONFIGDIR "/wbar.cfg");
-        if (src.is_open())
-        {
-            std::ofstream dst(path.c_str());
-            dst << src.rdbuf();
-        }
-        else
-            std::cout << "Error copy file: " << DEFAULT_CONFIGDIR "/wbar.cfg" << std::endl;
+        std::cout << "Error create folder: " << dir << std::endl;
+        return;
     }
-    return path;
+
+    /* a missing default is no problem: the settings then keep their built-in
+     * values and there are no pinned apps */
+    const char *names[2] = { "wbar.conf", "launchers" };
+    for (int i = 0; i < 2; i++)
+    {
+        std::string path = dir + "/" + names[i];
+        struct stat st;
+        if (stat(path.c_str(), &st) == 0) continue;
+
+        std::ifstream src((std::string(DEFAULT_CONFIGDIR) + "/" + names[i]).c_str());
+        if (!src.is_open()) continue;
+        std::ofstream dst(path.c_str());
+        dst << src.rdbuf();
+    }
 }
 
 std::vector<Entry> readConfig(const std::string &file)
@@ -125,9 +145,8 @@ static bool writeLines(const std::string &file, const std::vector<std::string> &
 bool addLauncher(const std::string &file, const Entry &pin)
 {
     std::vector<std::string> lines = readLines(file);
-    if (lines.empty()) return false;
 
-    if (!lines.back().empty())
+    if (!lines.empty() && !lines.back().empty())
         lines.push_back("");
     lines.push_back("i: " + pin.icon);
     lines.push_back("c: " + pin.command);
@@ -142,9 +161,9 @@ bool removeLauncher(const std::string &file, size_t index)
 {
     std::vector<std::string> lines = readLines(file);
     std::vector<Block> all = blocks(lines);
-    if (index + 1 >= all.size()) return false;
+    if (index >= all.size()) return false;
 
-    const std::vector<size_t> &gone = all[index + 1].lines;
+    const std::vector<size_t> &gone = all[index].lines;
     size_t last = gone.back();
     std::vector<std::string> kept;
     size_t k = 0;
@@ -165,14 +184,14 @@ bool moveLauncher(const std::string &file, size_t from, size_t to)
 {
     std::vector<std::string> lines = readLines(file);
     std::vector<Block> all = blocks(lines);
-    if (from + 1 >= all.size() || to + 1 >= all.size()) return false;
+    if (from >= all.size() || to >= all.size()) return false;
 
     /* which block's text goes to each place */
     std::vector<size_t> source;
     for (size_t b = 0; b < all.size(); b++)
         source.push_back(b);
-    source.erase(source.begin() + from + 1);
-    source.insert(source.begin() + to + 1, from + 1);
+    source.erase(source.begin() + from);
+    source.insert(source.begin() + to, from);
 
     /* only the entries' own lines move: comments and blank lines stay */
     std::vector<std::string> moved;

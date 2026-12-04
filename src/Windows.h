@@ -16,8 +16,12 @@ struct Client
     bool listed;                   /* belongs on a taskbar */
     bool minimized, maximized;
     long desktop;                  /* -1: all desktops */
+    bool demands, urgent;          /* asks for attention: window state, WM_HINTS */
+    Bitmap thumb;                  /* last picture of its contents, for previews */
 
-    Client() : listed(false), minimized(false), maximized(false), desktop(-1) {}
+    Client() : listed(false), minimized(false), maximized(false), desktop(-1),
+        demands(false), urgent(false) {}
+    bool attention() const { return demands || urgent; }
 };
 
 /* start watching a window and read it */

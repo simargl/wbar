@@ -18,4 +18,7 @@ std::string windowTitle(Display *dpy, Window w);
 void sendMessage(Display *dpy, Window target, long mask, Window w, Atom type,
         long a = 0, long b = 0, long c = 0, long d = 0);
 
+/* milliseconds, from any fixed start */
+long long nowMs();
+
 #endif

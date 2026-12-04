@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <iostream>
 #include <set>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,7 +13,7 @@
 #include "XUtil.h"
 
 enum Action { OPEN, RESTORE, MINIMIZE, MAXIMIZE, UNMAXIMIZE, CLOSE, PIN, UNPIN,
-    SETTINGS, SHOW_DESKTOP, RELOAD, EXIT };
+    SETTINGS, SHOW_DESKTOP, RELOAD, EXIT, CLOSE_ALL };
 
 static bool contains(const std::vector<std::string> &list, const std::string &item)
 {
@@ -21,9 +22,9 @@ static bool contains(const std::vector<std::string> &list, const std::string &it
 
 void Panel::loadLaunchers()
 {
-    std::vector<Entry> entries = readConfig(opt.configFile);
+    std::vector<Entry> entries = readConfig(opt.launchersFile());
     launchers.clear();
-    for (size_t i = 1; i < entries.size(); i++) /* the first one is the panel's own */
+    for (size_t i = 0; i < entries.size(); i++)
     {
         Launcher l;
         l.entry = entries[i];
@@ -32,6 +33,32 @@ void Panel::loadLaunchers()
         l.win = 0;
         launchers.push_back(l);
     }
+}
+
+/* the window of a button a click goes to: the active one, else the one used last */
+Window Panel::representative(const std::vector<Window> &wins) const
+{
+    Window best = wins[0];
+    long stamp = -1;
+    for (size_t i = 0; i < wins.size(); i++)
+    {
+        if (wins[i] == active) return wins[i];
+        std::map<Window, long>::const_iterator u = used.find(wins[i]);
+        if (u != used.end() && u->second > stamp)
+        {
+            best = wins[i];
+            stamp = u->second;
+        }
+    }
+    return best;
+}
+
+bool Panel::needsAttention(const Item &it) const
+{
+    for (size_t i = 0; i < it.wins.size(); i++)
+        if (it.wins[i] != active && attention.count(it.wins[i]))
+            return true;
+    return false;
 }
 
 /* bring the buttons up to date with the windows */
@@ -55,6 +82,12 @@ void Panel::rebuild()
             ++c;
         else
             clients.erase(c++);
+
+    for (std::map<Window, long>::iterator u = used.begin(); u != used.end(); )
+        if (present.count(u->first))
+            ++u;
+        else
+            used.erase(u++);
 
     std::vector<long> sorted;
     std::set<long> placed;
@@ -80,39 +113,84 @@ void Panel::rebuild()
             shown.push_back(w);
     }
 
-    /* a pinned app that is running uses its own button, not a new one */
+    /* windows asking for attention; the button flashes when a new one starts */
+    std::set<Window> asking;
+    bool fresh = false;
+    for (std::map<Window, Client>::iterator c = clients.begin(); c != clients.end(); ++c)
+    {
+        if (!c->second.attention())
+            acked.erase(c->first);
+        else if (c->first == active)
+            acked.insert(c->first); /* seen, so it won't ask again by itself */
+        else if (!acked.count(c->first))
+        {
+            asking.insert(c->first);
+            if (!attention.count(c->first)) fresh = true;
+        }
+    }
+    for (std::set<Window>::iterator a = acked.begin(); a != acked.end(); )
+        if (clients.count(*a))
+            ++a;
+        else
+            acked.erase(a++);
+    attention = asking;
+    if (fresh) flashEnd = nowMs() + 3000;
+
+    /* a pinned app that is running uses its own button; other windows are
+     * grouped by application */
     std::vector<Item> next;
     std::set<Window> taken;
     for (size_t l = 0; l < launchers.size(); l++)
     {
         const std::string &wmclass = launchers[l].entry.wmclass;
-        Window found = 0;
-        for (size_t i = 0; i < shown.size() && !wmclass.empty(); i++)
-            if (contains(clients[shown[i]].apps, wmclass)
-                    && (!found || shown[i] == launchers[l].win)) /* stay with the same one */
-                found = shown[i];
-        launchers[l].win = found;
-        if (found) taken.insert(found);
-
         Item it;
         it.launcher = l;
-        it.win = found;
+        for (size_t i = 0; i < shown.size() && !wmclass.empty(); i++)
+            if (contains(clients[shown[i]].apps, wmclass))
+                it.wins.push_back(shown[i]);
+        if (!it.wins.empty())
+        {
+            it.win = representative(it.wins);
+            if (!opt.group) it.wins.assign(1, it.win);
+            taken.insert(it.wins.begin(), it.wins.end());
+        }
+        launchers[l].win = it.win;
         next.push_back(it);
     }
+
+    std::map<std::string, size_t> groups;
     for (size_t i = 0; i < shown.size(); i++)
-        if (!taken.count(shown[i]))
+    {
+        if (taken.count(shown[i])) continue;
+
+        const Client &c = clients[shown[i]];
+        char own[32];
+        snprintf(own, sizeof(own), "w:%lu", (unsigned long)shown[i]);
+        std::string key = opt.group && !c.apps.empty() && !c.apps[0].empty()
+                ? "a:" + c.apps[0] : own;
+
+        std::map<std::string, size_t>::iterator g = groups.find(key);
+        if (g == groups.end())
         {
             Item it;
-            it.win = shown[i];
+            it.key = key;
+            groups[key] = next.size();
             next.push_back(it);
+            g = groups.find(key);
         }
-
+        next[g->second].wins.push_back(shown[i]);
+    }
     for (size_t i = 0; i < next.size(); i++)
         if (next[i].launcher < 0)
+            next[i].win = representative(next[i].wins);
+
+    /* every window's icon: a button shows one, the preview shows all */
+    for (size_t i = 0; i < next.size(); i++)
+        for (size_t k = 0; k < next[i].wins.size(); k++)
         {
-            Client &c = clients[next[i].win];
+            Client &c = clients[next[i].wins[k]];
             if (c.icon.empty())
-                c.icon = windowIcon(display, next[i].win, c.apps, opt.iconSize);
+                c.icon = windowIcon(display, next[i].wins[k], c.apps, opt.iconSize);
         }
 
     Item hovered = hover >= 0 ? items[hover] : Item();
@@ -136,6 +214,8 @@ void Panel::rebuild()
     }
     if (menu.isOpen() && menuItem.win && !clients.count(menuItem.win))
         menu.close();
+    if (tipOpen)
+        showTip(false); /* the windows of its button may have changed */
 }
 
 /* move one element, those between shifting to make room */
@@ -164,12 +244,28 @@ void Panel::dragTo(int x)
         return;
     }
 
-    std::vector<long>::iterator from = std::find(order.begin(), order.end(), (long)pressed.win);
-    std::vector<long>::iterator to = std::find(order.begin(), order.end(), (long)items[at].win);
-    if (from == order.end() || to == order.end()) return;
+    /* all windows of the group move together, to before or after the target's */
+    int from = -1;
+    for (size_t i = 0; i < items.size(); i++)
+        if (items[i].same(pressed)) from = i;
+    if (from < 0) return;
 
-    /* rotating keeps the windows of other desktops where they are */
-    moveTo(from, to);
+    const std::vector<Window> &a = items[from].wins, &b = items[at].wins;
+    std::vector<long> rest, moved;
+    for (size_t i = 0; i < order.size(); i++)
+        (std::find(a.begin(), a.end(), (Window)order[i]) != a.end() ? moved : rest).push_back(order[i]);
+
+    size_t first = rest.size(), last = 0;
+    for (size_t i = 0; i < rest.size(); i++)
+        if (std::find(b.begin(), b.end(), (Window)rest[i]) != b.end())
+        {
+            first = std::min(first, i);
+            last = i;
+        }
+    if (first == rest.size()) return;
+
+    rest.insert(rest.begin() + (from < at ? last + 1 : first), moved.begin(), moved.end());
+    order = rest; /* other desktops' windows keep their places in it */
     rebuild();
 }
 
@@ -186,10 +282,10 @@ void Panel::saveOrder()
 void Panel::saveLaunchers()
 {
     if (pressed.launcher == pressedLauncher
-            || moveLauncher(opt.configFile, pressedLauncher, pressed.launcher))
+            || moveLauncher(opt.launchersFile(), pressedLauncher, pressed.launcher))
         return;
 
-    std::cout << "Error save config in " << opt.configFile << std::endl;
+    std::cout << "Error save config in " << opt.launchersFile() << std::endl;
     loadLaunchers();
     stale = true;
 }
@@ -230,11 +326,20 @@ void Panel::activate(Window w)
     request(w, "_NET_ACTIVE_WINDOW", 2); /* 2: from a pager or panel */
 }
 
-/* launch; or bring a window up, or minimize it if it is already active */
+/* launch; or bring a window up, or minimize it if it is already active;
+ * with several windows, the next one */
 void Panel::click(const Item &it)
 {
     if (!it.win)
         spawn(launchers[it.launcher].entry.command);
+    else if (it.wins.size() > 1)
+    {
+        std::vector<Window>::const_iterator a = std::find(it.wins.begin(), it.wins.end(), active);
+        if (a == it.wins.end() || (clients.count(*a) && clients[*a].minimized))
+            activate(it.win);
+        else
+            activate(*(a + 1 == it.wins.end() ? it.wins.begin() : a + 1));
+    }
     else if (it.win == active && clients.count(it.win) && !clients[it.win].minimized)
         XIconifyWindow(display, it.win, painter.screen);
     else
@@ -285,8 +390,7 @@ void Panel::pin(Window w)
 
     if (icon.empty() && entry.wmclass.find('/') == std::string::npos)
     {
-        const char *home = getenv("HOME");
-        std::string dir = std::string(home ? home : ".") + "/.wbar-icons";
+        std::string dir = opt.iconsDir();
         mkdir(dir.c_str(), 0755);
         std::string path = dir + "/" + entry.wmclass + ".png";
         Bitmap own = clients[w].icon;
@@ -298,9 +402,9 @@ void Panel::pin(Window w)
         icon = std::string(PIXMAPDIR) + "/" + PACKAGE_NAME + "/questionmark.png";
     entry.icon = icon;
 
-    if (!addLauncher(opt.configFile, entry))
+    if (!addLauncher(opt.launchersFile(), entry))
     {
-        std::cout << "Error save config in " << opt.configFile << std::endl;
+        std::cout << "Error save config in " << opt.launchersFile() << std::endl;
         return;
     }
     loadLaunchers();
@@ -310,9 +414,9 @@ void Panel::pin(Window w)
 
 void Panel::unpin(int launcher)
 {
-    if (!removeLauncher(opt.configFile, launcher))
+    if (!removeLauncher(opt.launchersFile(), launcher))
     {
-        std::cout << "Error save config in " << opt.configFile << std::endl;
+        std::cout << "Error save config in " << opt.launchersFile() << std::endl;
         return;
     }
     loadLaunchers();
@@ -352,6 +456,8 @@ void Panel::openMenu(int index, int x)
         menu.add(c.maximized ? "Unmaximize" : "Maximize", c.maximized ? UNMAXIMIZE : MAXIMIZE);
         menu.separator();
         menu.add("Close window", CLOSE);
+        if (menuItem.wins.size() > 1)
+            menu.add("Close all windows", CLOSE_ALL);
     }
     else if (!menuItem.valid())
     {
@@ -385,6 +491,10 @@ void Panel::choose(int action)
                 atom(display, "_NET_WM_STATE_MAXIMIZED_HORZ"));
         break;
     case CLOSE: request(w, "_NET_CLOSE_WINDOW", CurrentTime, 2); break;
+    case CLOSE_ALL:
+        for (size_t i = 0; i < menuItem.wins.size(); i++)
+            request(menuItem.wins[i], "_NET_CLOSE_WINDOW", CurrentTime, 2);
+        break;
     case SHOW_DESKTOP:
     {
         std::vector<long> shown = property(display, root, "_NET_SHOWING_DESKTOP", 1);
@@ -393,7 +503,7 @@ void Panel::choose(int action)
     }
     case SETTINGS:
         spawn("command -v system-text-editor >/dev/null && exec system-text-editor \"$0\"; "
-              "exec xdg-open \"$0\"", opt.configFile);
+              "exec xdg-open \"$0\"", opt.settingsFile());
         break;
     case RELOAD:
         saveOrder();

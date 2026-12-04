@@ -2,6 +2,7 @@
 #define _CANVAS_H_
 
 #include <map>
+#include <utility>
 #include <string>
 #include <vector>
 #include <X11/Xlib.h>
@@ -66,6 +67,7 @@ private:
 
     Imlib_Font font;
     std::map<std::string, Mask> masks;
+    std::map<std::string, std::pair<int, int> > sizes;
 
     const Mask &mask(const std::string &text);
     TextFont(const TextFont &);
@@ -97,12 +99,20 @@ public:
             bool keep = false);
     void checkCompositor();
     void forgetWallpaper();
+    void invalidate(); /* the window lost its contents: send everything next time */
 
 private:
+
     XImage *wallpaper; /* the part last kept, may be NULL */
     bool kept;
     std::vector<unsigned int> mixed; /* reused: canvas over wallpaper */
+    std::vector<unsigned int> scratch; /* the same for windows not kept */
     int wallX, wallY, wallW, wallH;
+    /* what keep presented last, to send only the difference */
+    std::vector<unsigned int> shown;
+    bool shownValid, shownMixed;
+    Window shownWindow;
+    int shownX, shownY, shownW, shownRows;
 
     XImage *readWallpaper(int x, int y, int w, int h);
     Painter(const Painter &);

@@ -4,17 +4,18 @@
 #include <string>
 #include <vector>
 
-/* One entry of the config file: i:, c:, t: and, for apps pinned from the
- * taskbar, w: (the window class, used to recognize their windows).
- * The first entry holds the panel's options (c:) and font (t:), the others
- * are launchers. */
+/* One pinned app in the launchers file: i:, c:, t: and, for apps pinned from
+ * the taskbar, w: (the window class, used to recognize their windows). */
 struct Entry
 {
     std::string icon, command, title, wmclass;
 };
 
-/* ~/.wbar, made from the installed default on first use */
-std::string userConfig();
+/* the settings folder: $XDG_CONFIG_HOME/wbar, or ~/.config/wbar */
+std::string configDir();
+
+/* make the folder, and fill in files which are missing from the installed defaults */
+void prepareConfig(const std::string &dir);
 
 std::vector<Entry> readConfig(const std::string &file);
 

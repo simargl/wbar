@@ -2,27 +2,15 @@
 #define _PANEL_H_
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "Canvas.h"
 #include "Config.h"
 #include "Menu.h"
+#include "Options.h"
 #include "Tray.h"
 #include "Windows.h"
-
-struct Options
-{
-    int iconSize, pad, spacing;
-    int widthPercent;            /* of the screen, centered */
-    unsigned long background;    /* 0xAARRGGBB */
-    bool top, centered, taskbar, clock, autohide, reload, tray, desktops;
-    std::string font;            /* "path/size" without .ttf */
-    std::string configFile;
-
-    Options() : iconSize(34), pad(7), spacing(4), widthPercent(60),
-        background(0xe6202020UL), top(false), centered(false), taskbar(false), clock(false),
-        autohide(false), reload(true), tray(false), desktops(false) {}
-};
 
 class Panel
 {
@@ -39,19 +27,29 @@ private:
         Window win;          /* the window of a pinned app while it runs */
     };
 
-    /* a button: a launcher, or a window's task */
+    /* a button: a launcher, or the tasks of one application */
     struct Item
     {
         int launcher;        /* -1 for a task */
-        Window win;          /* 0 for an idle launcher */
+        Window win;          /* 0 for an idle launcher; else the one a click goes to */
+        std::vector<Window> wins; /* all its windows */
+        std::string key;     /* what makes a task the same button after a rebuild */
         int x, w;
 
         Item() : launcher(-1), win(0), x(0), w(0) {}
         bool valid() const { return launcher >= 0 || win; }
         bool same(const Item &o) const
         {
-            return valid() && launcher == o.launcher && (launcher >= 0 || win == o.win);
+            return valid() && launcher == o.launcher && (launcher >= 0 || key == o.key);
         }
+    };
+
+    /* a window in the preview */
+    struct Card
+    {
+        Window win;
+        int x, y, w, h;
+        std::string title;
     };
 
     Options opt;
@@ -91,6 +89,22 @@ private:
     long long hideAt;
     Item menuItem;
 
+    /* windows asking for attention, and which window was used last */
+    std::set<Window> attention, acked;
+    bool flashing, wasFlashing;
+    int flashPhase;
+    long long flashEnd;
+    std::map<Window, long> used;
+    long usedCounter;
+
+    /* the tooltip, or the preview of a button's windows */
+    Item tipItem;
+    bool tipOpen, previewOpen;
+    long long tipAt, tipHideAt;  /* when to show it, when to take it away */
+    std::vector<Card> cards;
+    int cardHover, tipX, tipY, tipW, tipH;
+    bool closeHover;             /* the pointer is on the x of the hovered card */
+
     /* Panel.cc: window, layout, events */
     void createWindow();
     void setGeometry();
@@ -105,18 +119,25 @@ private:
     void motion(XMotionEvent &ev);
     void release(XButtonEvent &ev);
     void leave();
+    void handleTip(XEvent &ev);
+    void scheduleTip();
+    int cardAt(int x, int y) const;
+    bool onClose(int card, int x, int y) const;
 
     /* Draw.cc */
     void draw();
     void drawItem(const Item &item, int index);
     void drawDesktops();
     void drawClock();
-    void showTip();
+    void showTip(bool fresh = true);
+    void drawPreview();
     void hideTip();
 
     /* Tasks.cc: windows, launching and pinning */
     void loadLaunchers();
     void rebuild();
+    Window representative(const std::vector<Window> &wins) const;
+    bool needsAttention(const Item &item) const;
     void dragTo(int x);
     void saveOrder();
     void saveLaunchers();

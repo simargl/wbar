@@ -41,19 +41,27 @@ static void readState(Display *dpy, Window w, Client &c)
 {
     std::vector<long> state = property(dpy, w, "_NET_WM_STATE");
     bool skip = false;
-    c.minimized = c.maximized = false;
+    c.minimized = c.maximized = c.demands = false;
     for (size_t i = 0; i < state.size(); i++)
     {
         Atom a = state[i];
         skip = skip || a == atom(dpy, "_NET_WM_STATE_SKIP_TASKBAR");
         c.minimized = c.minimized || a == atom(dpy, "_NET_WM_STATE_HIDDEN");
         c.maximized = c.maximized || a == atom(dpy, "_NET_WM_STATE_MAXIMIZED_VERT");
+        c.demands = c.demands || a == atom(dpy, "_NET_WM_STATE_DEMANDS_ATTENTION");
     }
 
     std::vector<long> type = property(dpy, w, "_NET_WM_WINDOW_TYPE");
     c.listed = !skip && (type.empty()
             || type[0] == (long)atom(dpy, "_NET_WM_WINDOW_TYPE_NORMAL")
             || type[0] == (long)atom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG"));
+}
+
+static void readUrgent(Display *dpy, Window w, Client &c)
+{
+    XWMHints *hints = XGetWMHints(dpy, w);
+    c.urgent = hints && (hints->flags & XUrgencyHint);
+    if (hints) XFree(hints);
 }
 
 static void readDesktop(Display *dpy, Window w, Client &c)
@@ -71,6 +79,7 @@ Client watchClient(Display *dpy, Window w)
     c.apps = appNames(dpy, w);
     readState(dpy, w, c);
     readDesktop(dpy, w, c);
+    readUrgent(dpy, w, c);
     return c;
 }
 
@@ -88,11 +97,18 @@ Change updateClient(Display *dpy, Window w, Atom what, Client &c)
         /* window managers set many states which the panel doesn't show */
         bool listed = c.listed, minimized = c.minimized, maximized = c.maximized;
         long desktop = c.desktop;
+        bool attention = c.attention();
         readState(dpy, w, c);
         readDesktop(dpy, w, c);
         if (listed == c.listed && minimized == c.minimized && maximized == c.maximized
-                && desktop == c.desktop)
+                && desktop == c.desktop && attention == c.attention())
             return NOTHING;
+    }
+    else if (what == XA_WM_HINTS)
+    {
+        bool attention = c.attention();
+        readUrgent(dpy, w, c);
+        if (attention == c.attention()) return NOTHING;
     }
     else if (what == XA_WM_CLASS || what == atom(dpy, "_NET_WM_PID"))
     {

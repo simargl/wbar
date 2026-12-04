@@ -4,20 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/select.h>
-#include <sys/time.h>
 #include <X11/Xatom.h>
 #include "Panel.h"
 #include "Layout.h"
 #include "XUtil.h"
 
 #define HIDE_DELAY_MS 600
-
-static long long nowMs()
-{
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
-}
 
 static std::string clockNow()
 {
@@ -32,7 +24,9 @@ Panel::Panel(const Options &options, char **argv)
       menu(painter, font), tray(NULL), deskX(0), deskW(0), trayX(0),
       clockX(0), clockW(0), active(0), desktops(1), desktop(0), stale(true), dirty(true),
       hover(-1), pressedDesk(-1), pressX(0), pressedLauncher(-1), dragging(false), pointerInside(false),
-      wantShown(true), quit(false), hideAt(0)
+      wantShown(true), quit(false), hideAt(0), flashing(false), wasFlashing(false),
+      flashPhase(0), flashEnd(0), usedCounter(0), tipOpen(false), previewOpen(false),
+      tipAt(0), tipHideAt(0), cardHover(-1), tipX(0), tipY(0), tipW(0), tipH(0), closeHover(false)
 {
     opt.iconSize = std::min(std::max(opt.iconSize, 8), 256);
     opt.pad = std::min(std::max(opt.pad, 2), 64);
@@ -80,6 +74,7 @@ Panel::Panel(const Options &options, char **argv)
     XSelectInput(display, root, PropertyChangeMask | StructureNotifyMask);
     std::vector<long> a = property(display, root, "_NET_ACTIVE_WINDOW", 1);
     active = a.empty() ? 0 : (Window)a[0];
+    if (active) used[active] = ++usedCounter;
     order = property(display, root, "_WBAR_TASK_ORDER", 4096); /* before a reload */
     rebuild();
     updateStrut();
@@ -102,6 +97,8 @@ void Panel::createWindow()
 {
     window = painter.createWindow(width, height, false);
     tip = painter.createWindow(1, 1, true);
+    XSelectInput(display, tip, ExposureMask | PointerMotionMask | ButtonPressMask
+            | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask);
     menu.create();
 
     XClassHint cls = { (char *)PACKAGE_NAME, (char *)PACKAGE_NAME };
@@ -249,6 +246,15 @@ void Panel::propertyChanged(XPropertyEvent &ev)
             Window now = a.empty() ? 0 : (Window)a[0];
             if (now != active) dirty = true;
             active = now;
+            if (now)
+            {
+                used[now] = ++usedCounter;
+                if (clients.count(now) && clients[now].attention())
+                {
+                    acked.insert(now);
+                    stale = true;
+                }
+            }
         }
         else if (ev.atom == atom(display, "_NET_CLIENT_LIST")
                 || ev.atom == atom(display, "_NET_CURRENT_DESKTOP")
@@ -268,9 +274,9 @@ void Panel::propertyChanged(XPropertyEvent &ev)
     switch (updateClient(display, ev.window, ev.atom, c->second))
     {
     case CONTENTS: stale = true; break;
-    case TITLE: /* only the tooltip shows it */
-        if (hover >= 0 && items[hover].win == ev.window)
-            showTip();
+    case TITLE: /* only the tooltip and preview show it */
+        if (tipOpen)
+            showTip(false);
         break;
     case NOTHING: break;
     }
@@ -298,7 +304,107 @@ void Panel::motion(XMotionEvent &ev)
     {
         hover = over;
         dirty = true;
-        showTip();
+        scheduleTip();
+    }
+}
+
+/* a tooltip comes after a short wait, but at once if one is already showing */
+void Panel::scheduleTip()
+{
+    if (previewOpen)
+    {
+        /* A preview stays while the pointer wanders over the panel on its way to it,
+           which is rarely a straight line. Another button takes it over only after
+           the pointer has rested there for a moment. */
+        if (hover >= 0 && !items[hover].same(tipItem))
+        {
+            tipAt = nowMs() + TIP_SWITCH_MS;
+            tipHideAt = 0;
+        }
+        else
+        {
+            tipAt = 0;
+            tipHideAt = hover < 0 ? nowMs() + TIP_GRACE_MS : 0;
+        }
+        return;
+    }
+    if (hover < 0)
+    {
+        hideTip();
+        return;
+    }
+    tipItem = items[hover];
+    tipHideAt = 0;
+    if (tipOpen)
+        showTip(true);
+    else
+        tipAt = nowMs() + TIP_DELAY_MS;
+}
+
+/* the pointer is on the preview: it stays while the pointer is on it */
+void Panel::handleTip(XEvent &ev)
+{
+    if (!previewOpen) return;
+
+    switch (ev.type)
+    {
+    case Expose:
+        drawPreview();
+        break;
+
+    case EnterNotify:
+        pointerInside = true;
+        wantShown = true;
+        hideAt = 0;
+        tipHideAt = 0;
+        break;
+
+    case LeaveNotify:
+        if (ev.xcrossing.mode != NotifyNormal) break;
+        pointerInside = false;
+        tipHideAt = nowMs() + TIP_GRACE_MS; /* time to reach the panel again */
+        if (opt.autohide && !menu.isOpen())
+            hideAt = nowMs() + HIDE_DELAY_MS;
+        cardHover = -1;
+        closeHover = false;
+        drawPreview();
+        break;
+
+    case MotionNotify:
+    {
+        int c = cardAt(ev.xmotion.x, ev.xmotion.y);
+        bool x = onClose(c, ev.xmotion.x, ev.xmotion.y);
+        if (c != cardHover || x != closeHover)
+        {
+            /* pointing at a window brings it forward */
+            if (c >= 0 && c != cardHover && cards[c].win != active)
+                activate(cards[c].win);
+            cardHover = c;
+            closeHover = x;
+            drawPreview();
+        }
+        break;
+    }
+
+    case ButtonRelease:
+    {
+        int c = cardAt(ev.xbutton.x, ev.xbutton.y);
+        if (c < 0) break;
+
+        Window w = cards[c].win;
+        if (ev.xbutton.button == 1 && onClose(c, ev.xbutton.x, ev.xbutton.y))
+            request(w, "_NET_CLOSE_WINDOW", CurrentTime, 2);
+        else if (ev.xbutton.button == 1)
+        {
+            hideTip();
+            pointerInside = false;
+            if (opt.autohide) hideAt = nowMs() + HIDE_DELAY_MS;
+            activate(w);
+        }
+        else if (ev.xbutton.button == 2)
+            request(w, "_NET_CLOSE_WINDOW", CurrentTime, 2);
+        break;
+    }
     }
 }
 
@@ -307,7 +413,10 @@ void Panel::leave()
     pointerInside = false;
     hover = -1;
     dirty = true;
-    hideTip();
+    if (previewOpen)
+        tipHideAt = nowMs() + TIP_GRACE_MS; /* the pointer may be on its way to the preview */
+    else
+        hideTip();
     if (opt.autohide && !menu.isOpen())
         hideAt = nowMs() + HIDE_DELAY_MS;
 }
@@ -372,6 +481,12 @@ void Panel::handle(XEvent &ev)
         return;
     }
 
+    if (ev.xany.window == tip)
+    {
+        handleTip(ev);
+        return;
+    }
+
     bool changed = false, redraw = false;
     if (tray && tray->handle(ev, changed, redraw))
     {
@@ -387,13 +502,18 @@ void Panel::handle(XEvent &ev)
     switch (ev.type)
     {
     case Expose:
-        if (ev.xexpose.window == window) dirty = true;
+        if (ev.xexpose.window == window)
+        {
+            painter.invalidate(); /* what was there is gone */
+            dirty = true;
+        }
         break;
 
     case EnterNotify:
         pointerInside = true;
         wantShown = true;
         hideAt = 0;
+        tipHideAt = 0;
         break;
 
     case LeaveNotify:
@@ -483,6 +603,30 @@ void Panel::run()
 
         if (stale)
             rebuild();
+
+        if (tipAt && now >= tipAt)
+        {
+            tipAt = 0;
+            if (hover >= 0)
+            {
+                tipItem = items[hover];
+                showTip(true);
+            }
+        }
+        if (tipHideAt && now >= tipHideAt)
+        {
+            tipHideAt = 0;
+            if (!pointerInside || hover < 0) hideTip();
+        }
+
+        /* a window asking for attention flashes its button for a few seconds */
+        int phase = (int)((now / 400) & 1);
+        wasFlashing = flashing;
+        flashing = flashEnd > now;
+        if ((flashing && phase != flashPhase) || (wasFlashing && !flashing))
+            dirty = true;
+        flashPhase = phase;
+
         if (opt.clock && wantShown && clockText != clockNow())
             layout();
         if (dirty)
@@ -494,13 +638,20 @@ void Panel::run()
         long wait = visible != target ? 15 : 1000;
         if (hideAt)
             wait = std::min(wait, std::max(1L, (long)(hideAt - now)));
+        if (tipAt)
+            wait = std::min(wait, std::max(1L, (long)(tipAt - now)));
+        if (tipHideAt)
+            wait = std::min(wait, std::max(1L, (long)(tipHideAt - now)));
+        if (flashing)
+            wait = std::min(wait, 400L - (long)(now % 400) + 5);
 
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(ConnectionNumber(display), &fds);
         struct timeval tv = { wait / 1000, (wait % 1000) * 1000 };
         /* with nothing to wake up for, sleep until something happens */
-        bool idle = visible == target && !hideAt && !(opt.clock && wantShown);
+        bool idle = visible == target && !hideAt && !(opt.clock && wantShown) && !tipAt
+                && !tipHideAt && !flashing;
         select(ConnectionNumber(display) + 1, &fds, NULL, NULL, idle ? NULL : &tv);
     }
 }

@@ -1,0 +1,7 @@
+# Pinned apps. Each has three lines: i: icon file, c: command, t: label.
+# Pinned from the taskbar, it also has w: the window class.
+# Pinning, unpinning and dragging the buttons rewrite this file.
+
+i: /usr/share/pixmaps/dlauncher.png
+c: bash -c "if pgrep -x dlauncher; then kill $(pidof dlauncher); else dlauncher; fi"
+t: Launcher

@@ -1,3 +1,4 @@
+#include <sys/time.h>
 #include <string.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -64,4 +65,11 @@ void sendMessage(Display *dpy, Window target, long mask, Window w, Atom type,
     ev.xclient.data.l[2] = c;
     ev.xclient.data.l[3] = d;
     XSendEvent(dpy, target, False, mask, &ev);
+}
+
+long long nowMs()
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
