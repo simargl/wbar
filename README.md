@@ -65,6 +65,8 @@ One `key = value` per line. `#` starts a comment. Unknown keys and bad values ar
 | `reload_menu` | "Reload panel" in the menu | `yes` |
 | `font` | Path to a `.ttf` file **without** the extension, then `/` and the size | `/usr/share/fonts/TTF/Inter/Inter-Medium/10` |
 
+If the font can't be loaded, wbar says so and uses DejaVu Sans, Liberation Sans, Noto Sans or another common font it finds under `/usr/share/fonts`.
+
 The installed `wbar.conf` turns on the taskbar, desktops, tray and clock. Yes/no values also accept true/false, on/off and 1/0.
 
 ### launchers
@@ -90,7 +92,9 @@ Right click opens a menu:
 | Right click on | Menu |
 |---|---|
 | A window | Pin to taskbar, Minimize or Restore, Maximize or Unmaximize, Close window |
-| A pinned app | Open (or Open new window), Unpin from taskbar, plus the window actions while it runs |
+| A group of windows | Pin to taskbar, Minimize all windows or Restore all windows, Close all windows |
+| A pinned app | Open (or Open new window), Unpin from taskbar, plus the window or group actions while it runs |
+| A picture in the preview | Minimize or Restore, Maximize or Unmaximize, Close window, for that window only |
 | Empty space | Show desktop, Taskbar settings (opens `wbar.conf`), Reload panel, Exit panel |
 
 A click elsewhere or Escape closes the menu.
@@ -103,7 +107,7 @@ Pointing at a button for half a second opens a preview of its windows: a picture
 
 The pictures come from the compositor, so with one running every window has a live-looking picture, taken when the preview opens. Without a compositor only the active window can be read from the screen; the others show their icon. Minimized windows keep their last picture.
 
-A window asking for attention (the `demands attention` state or the urgency hint) makes its button orange and pulse for three seconds, then stay orange until you switch to it. The right-click menu of a group also has "Close all windows".
+A window asking for attention (the `demands attention` state or the urgency hint) makes its button orange and pulse for three seconds, then stay orange until you switch to it.
 
 ### Desktops
 

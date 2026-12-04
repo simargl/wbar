@@ -1,5 +1,6 @@
 /* the panel window: setup, layout, events and the main loop */
 #include <algorithm>
+#include <unistd.h>
 #include <iostream>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,38 @@ static std::string clockNow()
     time_t now = time(NULL);
     strftime(text, sizeof(text), "%H:%M", localtime(&now));
     return text;
+}
+
+/* the first of some common fonts that is installed, as a path without .ttf */
+static std::string fallbackFont()
+{
+    static const char *const names[] = {
+        "dejavu/DejaVuSans", "TTF/DejaVuSans", "truetype/dejavu/DejaVuSans",
+        "liberation/LiberationSans-Regular", "truetype/liberation/LiberationSans-Regular",
+        "liberation-sans/LiberationSans-Regular", "TTF/LiberationSans-Regular",
+        "noto/NotoSans-Regular", "truetype/noto/NotoSans-Regular", "google-noto/NotoSans-Regular",
+        "ubuntu/Ubuntu-R", "truetype/ubuntu/Ubuntu-R", "freefont/FreeSans",
+        "truetype/freefont/FreeSans", "cantarell/Cantarell-Regular", "droid/DroidSans",
+        "truetype/droid/DroidSans" };
+    static const char *const roots[] = { "/usr/share/fonts/", "/usr/local/share/fonts/" };
+    for (size_t r = 0; r < sizeof(roots) / sizeof(roots[0]); r++)
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        {
+            std::string path = std::string(roots[r]) + names[i];
+            if (access((path + ".ttf").c_str(), R_OK) == 0)
+                return path;
+        }
+    return "";
+}
+
+/* the label font, and a smaller one for the secondary text */
+void Panel::loadFonts(const std::string &path, int pt)
+{
+    char size[16];
+    snprintf(size, sizeof(size), "/%d", pt);
+    font.load(path + size);
+    snprintf(size, sizeof(size), "/%d", std::max(pt - 2, 6));
+    smallFont.load(path + size);
 }
 
 Panel::Panel(const Options &options, char **argv)
@@ -41,20 +74,27 @@ Panel::Panel(const Options &options, char **argv)
     screenH = DisplayHeight(display, painter.screen);
     setGeometry();
 
-    /* label font from the config, "path/size" */
+    /* label font from the config, "path/size"; a common one if that can't be loaded */
+    int pt = 10;
     size_t slash = opt.font.rfind('/');
     if (slash != std::string::npos)
     {
         if (getenv("HOME")) imlib_add_path_to_font_path(getenv("HOME"));
-        int pt = atoi(opt.font.c_str() + slash + 1);
+        pt = atoi(opt.font.c_str() + slash + 1);
         if (pt < 6) pt = 10;
-        char small[16];
-        snprintf(small, sizeof(small), "/%d", std::max(pt - 2, 6));
-        font.load(opt.font);
-        smallFont.load(opt.font.substr(0, slash) + small);
+        loadFonts(opt.font.substr(0, slash), pt);
     }
     if (!font.loaded())
+    {
         std::cout << "Problem load font file. " << opt.font << std::endl;
+        std::string other = fallbackFont();
+        if (!other.empty())
+        {
+            loadFonts(other, pt);
+            if (font.loaded())
+                std::cout << "Using " << other << ".ttf instead" << std::endl;
+        }
+    }
 
     createWindow();
     loadLaunchers();
@@ -392,6 +432,11 @@ void Panel::handleTip(XEvent &ev)
         if (c < 0) break;
 
         Window w = cards[c].win;
+        if (ev.xbutton.button == 3)
+        {
+            openWindowMenu(w, ev.xbutton.x_root);
+            break;
+        }
         if (ev.xbutton.button == 1 && onClose(c, ev.xbutton.x, ev.xbutton.y))
             request(w, "_NET_CLOSE_WINDOW", CurrentTime, 2);
         else if (ev.xbutton.button == 1)

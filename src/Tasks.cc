@@ -13,7 +13,7 @@
 #include "XUtil.h"
 
 enum Action { OPEN, RESTORE, MINIMIZE, MAXIMIZE, UNMAXIMIZE, CLOSE, PIN, UNPIN,
-    SETTINGS, SHOW_DESKTOP, RELOAD, EXIT, CLOSE_ALL };
+    SETTINGS, SHOW_DESKTOP, RELOAD, EXIT, CLOSE_ALL, MINIMIZE_ALL, RESTORE_ALL };
 
 static bool contains(const std::vector<std::string> &list, const std::string &item)
 {
@@ -426,6 +426,29 @@ void Panel::unpin(int launcher)
 
 /* ---- right click menu ---- */
 
+void Panel::addWindowActions(Window w)
+{
+    const Client &c = clients[w];
+    menu.add(c.minimized ? "Restore" : "Minimize", c.minimized ? RESTORE : MINIMIZE);
+    menu.add(c.maximized ? "Unmaximize" : "Maximize", c.maximized ? UNMAXIMIZE : MAXIMIZE);
+    menu.separator();
+    menu.add("Close window", CLOSE);
+}
+
+/* right click on a window's picture in the preview: the menu of that one window */
+void Panel::openWindowMenu(Window w, int screenX)
+{
+    menu.close();
+    hideTip();
+    if (!font.loaded() || clients.find(w) == clients.end()) return;
+
+    menuItem = Item();
+    menuItem.win = w;
+    menuItem.wins.push_back(w);
+    addWindowActions(w);
+    menu.show(screenX, opt.top ? height + 6 : screenH - height - 6, opt.top, screenW);
+}
+
 void Panel::openMenu(int index, int x)
 {
     menu.close();
@@ -450,14 +473,21 @@ void Panel::openMenu(int index, int x)
 
     if (w)
     {
-        const Client &c = clients[w];
         menu.separator();
-        menu.add(c.minimized ? "Restore" : "Minimize", c.minimized ? RESTORE : MINIMIZE);
-        menu.add(c.maximized ? "Unmaximize" : "Maximize", c.maximized ? UNMAXIMIZE : MAXIMIZE);
-        menu.separator();
-        menu.add("Close window", CLOSE);
         if (menuItem.wins.size() > 1)
+        {
+            /* a group: what is done to the button is done to all its windows */
+            bool allMinimized = true;
+            for (size_t i = 0; i < menuItem.wins.size(); i++)
+                if (!clients[menuItem.wins[i]].minimized)
+                    allMinimized = false;
+            menu.add(allMinimized ? "Restore all windows" : "Minimize all windows",
+                    allMinimized ? RESTORE_ALL : MINIMIZE_ALL);
+            menu.separator();
             menu.add("Close all windows", CLOSE_ALL);
+        }
+        else
+            addWindowActions(w);
     }
     else if (!menuItem.valid())
     {
@@ -489,6 +519,16 @@ void Panel::choose(int action)
         request(w, "_NET_WM_STATE", action == MAXIMIZE ? 1 : 0,
                 atom(display, "_NET_WM_STATE_MAXIMIZED_VERT"),
                 atom(display, "_NET_WM_STATE_MAXIMIZED_HORZ"));
+        break;
+    case MINIMIZE_ALL:
+        for (size_t i = 0; i < menuItem.wins.size(); i++)
+            XIconifyWindow(display, menuItem.wins[i], painter.screen);
+        break;
+    case RESTORE_ALL:
+        for (size_t i = 0; i < menuItem.wins.size(); i++)
+            if (menuItem.wins[i] != w)
+                activate(menuItem.wins[i]);
+        activate(w); /* the one used last ends up on top */
         break;
     case CLOSE: request(w, "_NET_CLOSE_WINDOW", CurrentTime, 2); break;
     case CLOSE_ALL:

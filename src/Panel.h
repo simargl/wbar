@@ -129,6 +129,7 @@ private:
     void drawItem(const Item &item, int index);
     void drawDesktops();
     void drawClock();
+    void loadFonts(const std::string &path, int pt);
     void showTip(bool fresh = true);
     void drawPreview();
     void hideTip();
@@ -151,6 +152,8 @@ private:
     void pin(Window w);
     void unpin(int launcher);
     void openMenu(int index, int x);
+    void openWindowMenu(Window w, int screenX);
+    void addWindowActions(Window w);
     void choose(int action);
 };
 
