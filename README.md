@@ -50,7 +50,7 @@ One `key = value` per line. `#` starts a comment. Unknown keys and bad values ar
 | Key | Meaning | Default |
 |---|---|---|
 | `position` | `top` or `bottom` | `bottom` |
-| `width` | Width in percent of the screen (20-100), centered | `60` |
+| `width` | Width in percent of the screen (20-100), centered | `50` |
 | `align` | `left` or `center` for the buttons | `left` |
 | `icon_size` | Icon size in pixels | `34` |
 | `padding` | Room above and below the icons | `7` |
@@ -79,13 +79,13 @@ c: system-terminal-emulator
 t: Terminal
 ```
 
-Entries are separated by an empty line; `#` lines are comments and are kept. Pinning, unpinning and dragging pinned apps edit this file. The default entry uses `dlauncher`, which may not exist on your system. Edit or remove it.
+Entries are separated by an empty line; `#` lines are comments and are kept. Pinning, unpinning and dragging pinned apps edit this file. The default entry starts [wlaunch](../wlaunch), which toggles itself, so the same click opens and closes it.
 
 ## Using the panel
 
 Real transparency needs a compositor, for example `picom`. Without one the panel blends itself over the wallpaper only.
 
-The style follows the dark Windows 11 taskbar: 48 pixels high, with 34 pixel icons. The panel takes 60% of the screen width and the buttons start at its left. A running window has a small grey pill under it; the active window has a wider blue one and a highlight. Left click activates a window, or minimizes it if it is already active. Middle click does nothing. Drag a window's icon sideways to reorder it; the order lasts until you log out. Pinned apps can be dragged among themselves too, and their order is saved in `launchers`.
+The style follows the dark Windows 11 taskbar: 48 pixels high, with 34 pixel icons. The panel takes 50% of the screen width and the buttons start at its left. A running window has a small grey pill under it; the active window has a wider blue one and a highlight. Left click activates a window, or minimizes it if it is already active. Middle click does nothing. Drag a window's icon sideways to reorder it; the order lasts until you log out. Pinned apps can be dragged among themselves too, and their order is saved in `launchers`.
 
 Right click opens a menu:
 

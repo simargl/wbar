@@ -2,6 +2,6 @@
 # Pinned from the taskbar, it also has w: the window class.
 # Pinning, unpinning and dragging the buttons rewrite this file.
 
-i: /usr/share/pixmaps/dlauncher.png
-c: bash -c "if pgrep -x dlauncher; then kill $(pidof dlauncher); else dlauncher; fi"
+i: /usr/share/pixmaps/wlaunch.png
+c: wlaunch
 t: Launcher

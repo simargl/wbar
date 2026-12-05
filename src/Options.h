@@ -13,7 +13,7 @@ struct Options
     std::string font;            /* "path/size" without .ttf */
     std::string configDir;
 
-    Options() : iconSize(34), pad(7), spacing(4), widthPercent(60),
+    Options() : iconSize(34), pad(7), spacing(4), widthPercent(50),
         background(0xe6202020UL), top(false), centered(false), taskbar(false), clock(false),
         autohide(false), reload(true), tray(false), desktops(false), group(true),
         font("/usr/share/fonts/TTF/Inter/Inter-Medium/10") {}
