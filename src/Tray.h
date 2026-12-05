@@ -20,6 +20,9 @@ public:
     bool start(Window panel, Visual *visual, int depth, Colormap colormap,
             unsigned long color, int iconSize);
 
+    /* tell programs waiting for a tray that there is one; those already docked ignore it */
+    void announce();
+
     /* true if the event was about the tray; changed: icons came or went,
      * redraw: an icon painted itself */
     bool handle(XEvent &ev, bool &changed, bool &redraw);
@@ -30,6 +33,11 @@ public:
     /* room needed in the panel, 0 without icons */
     int width() const;
     void place(int x, int y, int height);
+
+    /* new icons are asked a few times to paint themselves: some do it only after
+     * they know their size; wake: when tick is next needed, 0: never */
+    long long wake() const;
+    bool tick(long long now);
 
     /* give the icons back, so they can move to another tray */
     void release();
@@ -42,6 +50,9 @@ private:
         Colormap colormap;              /* None unless made for this socket */
         bool argb, mapped;
         bool stale;                     /* painted since it was last read */
+        bool bumped;                    /* made a little larger to wake the program */
+        int refreshes;                  /* times it was asked to paint itself again */
+        long long refreshAt;            /* when the next one is due, 0: none */
         std::vector<unsigned int> pixels; /* last picture read */
     };
 

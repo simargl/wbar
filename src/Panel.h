@@ -87,6 +87,8 @@ private:
     int pressedLauncher;         /* its place before it was dragged */
     bool dragging, pointerInside, wantShown, quit;
     long long hideAt;
+    long long announceAt; /* the tray tells programs again, in case they were not ready */
+    int announced;
     Item menuItem;
 
     /* windows asking for attention, and which window was used last */

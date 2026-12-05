@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <iostream>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -28,7 +29,6 @@ Tray::~Tray()
 bool Tray::start(Window owner, Visual *panelVisual, int panelDepth,
         Colormap panelColormap, unsigned long panelColor, int iconSize)
 {
-    Window root = RootWindow(display, screen);
     char name[32];
     snprintf(name, sizeof(name), "_NET_SYSTEM_TRAY_S%d", screen);
     Atom selection = atom(display, name);
@@ -68,10 +68,19 @@ bool Tray::start(Window owner, Visual *panelVisual, int panelDepth,
     if (XGetSelectionOwner(display, selection) != panel)
         return false;
 
-    /* programs waiting for a tray listen for this */
-    sendMessage(display, root, StructureNotifyMask, root, atom(display, "MANAGER"),
-            CurrentTime, selection, panel);
+    announce();
     return true;
+}
+
+/* programs waiting for a tray listen for this */
+void Tray::announce()
+{
+    if (!panel) return;
+    char name[32];
+    snprintf(name, sizeof(name), "_NET_SYSTEM_TRAY_S%d", screen);
+    sendMessage(display, RootWindow(display, screen), StructureNotifyMask,
+            RootWindow(display, screen), atom(display, "MANAGER"), CurrentTime,
+            atom(display, name), panel);
 }
 
 int Tray::find(Window w) const
@@ -135,7 +144,21 @@ void Tray::dock(Window w)
     XResizeWindow(display, w, size, size);
 
     icon.mapped = wantsMap(w);
+    if (getenv("WBAR_TRAY_DEBUG"))
+    {
+        XClassHint hint = { NULL, NULL };
+        XGetClassHint(display, w, &hint);
+        std::cout << "tray: docked " << (hint.res_class ? hint.res_class : "?") << " window "
+                << w << " depth " << client.depth << " own visual " << (client.visual == visual)
+                << " size " << client.width << "x" << client.height << " mapped " << icon.mapped
+                << std::endl;
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+    }
     icon.stale = true;
+    icon.refreshes = 0;
+    icon.bumped = false;
+    icon.refreshAt = nowMs() + 300;
     icons.push_back(icon);
 
     sendMessage(display, w, NoEventMask, w, atom(display, "_XEMBED"),
@@ -248,6 +271,14 @@ void Tray::paint(Canvas &canvas)
                         fixed |= std::min((p >> sh) & 0xff, alpha) << sh;
                     icon.pixels[(size_t)j * size + k] = fixed;
                 }
+            if (getenv("WBAR_TRAY_DEBUG"))
+            {
+                int seen = 0;
+                for (size_t k = 0; k < icon.pixels.size(); k++)
+                    seen += (icon.pixels[k] >> 24) != 0;
+                std::cout << "tray: read window " << icon.win << ": " << seen << " of "
+                        << icon.pixels.size() << " pixels visible" << std::endl;
+            }
             XDestroyImage(img);
             icon.stale = false;
         }
@@ -262,6 +293,52 @@ void Tray::paint(Canvas &canvas)
             }
         at += size + GAP;
     }
+}
+
+long long Tray::wake() const
+{
+    long long first = 0;
+    for (size_t i = 0; i < icons.size(); i++)
+        if (icons[i].refreshAt && (!first || icons[i].refreshAt < first))
+            first = icons[i].refreshAt;
+    return first;
+}
+
+/* true if the panel should be painted again */
+bool Tray::tick(long long now)
+{
+    static const int after[] = { 700, 1500, 3000, 0 };
+    bool redraw = false;
+    for (size_t i = 0; i < icons.size(); i++)
+    {
+        Icon &icon = icons[i];
+        if (!icon.refreshAt || now < icon.refreshAt) continue;
+
+        /* one that shows something is left alone */
+        bool shows = false;
+        for (size_t k = 0; k < icon.pixels.size() && !shows; k++)
+            shows = (icon.pixels[k] >> 24) != 0;
+        int next = after[icon.refreshes++];
+        if (shows || !icon.mapped || !next)
+        {
+            if (icon.bumped) XResizeWindow(display, icon.win, size, size);
+            icon.bumped = false;
+            icon.refreshAt = shows || !next ? 0 : now + next;
+            icon.stale = redraw = true;
+            continue;
+        }
+
+        /* a blank one: a different size makes a program lay itself out and draw again,
+         * and an Expose makes it paint */
+        icon.bumped = !icon.bumped;
+        int bump = icon.bumped ? 2 : 0;
+        XResizeWindow(display, icon.win, size + bump, size + bump);
+        XClearArea(display, icon.win, 0, 0, 0, 0, True);
+        icon.stale = true;
+        redraw = true;
+        icon.refreshAt = now + next;
+    }
+    return redraw;
 }
 
 int Tray::width() const

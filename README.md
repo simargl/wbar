@@ -115,7 +115,7 @@ The taskbar lists only the windows of the current desktop, plus windows set to s
 
 ### System tray
 
-The tray uses the X11 (XEmbed) system tray protocol. Apps that only offer a StatusNotifierItem or AppIndicator icon over D-Bus don't appear in it. The icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time.
+The tray uses the X11 (XEmbed) system tray protocol. Apps that only offer a StatusNotifierItem or AppIndicator icon over D-Bus don't appear in it. The icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time. Right after start-up the panel announces the tray again a few times, so programs that started at about the same time find it. A new icon is also asked to paint itself again a few times in its first seconds, because some programs (transmission-gtk, for one) ignore the first request and would otherwise leave an empty space. With `WBAR_TRAY_DEBUG=1` in the environment, wbar prints what it finds when an icon docks and what it reads from it.
 
 ### Pinned apps
 

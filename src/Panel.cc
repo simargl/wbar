@@ -57,7 +57,7 @@ Panel::Panel(const Options &options, char **argv)
       menu(painter, font), tray(NULL), deskX(0), deskW(0), trayX(0),
       clockX(0), clockW(0), active(0), desktops(1), desktop(0), stale(true), dirty(true),
       hover(-1), pressedDesk(-1), pressX(0), pressedLauncher(-1), dragging(false), pointerInside(false),
-      wantShown(true), quit(false), hideAt(0), flashing(false), wasFlashing(false),
+      wantShown(true), quit(false), hideAt(0), announceAt(0), announced(0), flashing(false), wasFlashing(false),
       flashPhase(0), flashEnd(0), usedCounter(0), tipOpen(false), previewOpen(false),
       tipAt(0), tipHideAt(0), cardHover(-1), tipX(0), tipY(0), tipW(0), tipH(0), closeHover(false)
 {
@@ -120,6 +120,7 @@ Panel::Panel(const Options &options, char **argv)
     updateStrut();
     place();
     XMapRaised(display, window);
+    if (tray) announceAt = nowMs() + 700;
 
     if (opt.autohide)
         hideAt = nowMs() + 2000; /* show where it is before hiding */
@@ -634,6 +635,18 @@ void Panel::run()
             if (!pointerInside) wantShown = false;
         }
 
+        if (announceAt && now >= announceAt)
+        {
+            /* a program started just before the panel may have missed the first one */
+            if (tray) tray->announce();
+            static const int later[] = { 2000, 5000, 0 };
+            announceAt = later[announced] ? now + later[announced] : 0;
+            announced++;
+        }
+
+        if (tray && tray->wake() && now >= tray->wake() && tray->tick(now))
+            dirty = true;
+
         /* autohide animation */
         int target = wantShown ? height : HIDDEN_ROWS;
         if (visible != target)
@@ -683,6 +696,10 @@ void Panel::run()
         long wait = visible != target ? 15 : 1000;
         if (hideAt)
             wait = std::min(wait, std::max(1L, (long)(hideAt - now)));
+        if (announceAt)
+            wait = std::min(wait, std::max(1L, (long)(announceAt - now)));
+        if (tray && tray->wake())
+            wait = std::min(wait, std::max(1L, (long)(tray->wake() - now)));
         if (tipAt)
             wait = std::min(wait, std::max(1L, (long)(tipAt - now)));
         if (tipHideAt)
@@ -696,7 +713,7 @@ void Panel::run()
         struct timeval tv = { wait / 1000, (wait % 1000) * 1000 };
         /* with nothing to wake up for, sleep until something happens */
         bool idle = visible == target && !hideAt && !(opt.clock && wantShown) && !tipAt
-                && !tipHideAt && !flashing;
+                && !tipHideAt && !flashing && !announceAt && !(tray && tray->wake());
         select(ConnectionNumber(display) + 1, &fds, NULL, NULL, idle ? NULL : &tv);
     }
 }
