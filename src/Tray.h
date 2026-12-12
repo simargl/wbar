@@ -6,6 +6,8 @@
 #include <X11/extensions/Xdamage.h>
 #include "Canvas.h"
 
+class Sni;
+
 /* The freedesktop system tray (XEmbed): other programs hand us their icon
  * windows. Each one sits in its own socket window inside the panel. The sockets
  * are redirected off screen, and the panel paints their contents itself, so the
@@ -18,7 +20,7 @@ public:
 
     /* become the system tray; false if another program already is */
     bool start(Window panel, Visual *visual, int depth, Colormap colormap,
-            unsigned long color, int iconSize);
+            unsigned long color, int iconSize, bool notifier = true);
 
     /* tell programs waiting for a tray that there is one; those already docked ignore it */
     void announce();
@@ -38,6 +40,13 @@ public:
      * they know their size; wake: when tick is next needed, 0: never */
     long long wake() const;
     bool tick(long long now);
+
+    /* the StatusNotifierItem part (null without a session bus): programs that
+     * don't use XEmbed. Their icons follow the others in the tray. */
+    Sni *notifier() const { return sni; }
+    int notifierSocket() const;
+    bool notifierHandle();      /* true if the room needed changed */
+    int notifierAt(int px) const; /* the icon at panel position px, or -1 */
 
     /* give the icons back, so they can move to another tray */
     void release();
@@ -65,8 +74,10 @@ private:
     unsigned long color;        /* panel color, background of opaque icons */
     int x, y, height;
     std::vector<Icon> icons;
+    Sni *sni;
 
     int find(Window w) const;
+    int embedded() const;
     bool wantsMap(Window w);
     void dock(Window w);
     void remove(int i);

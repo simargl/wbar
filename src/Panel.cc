@@ -57,7 +57,7 @@ Panel::Panel(const Options &options, char **argv)
       menu(painter, font), tray(NULL), deskX(0), deskW(0), trayX(0),
       clockX(0), clockW(0), active(0), desktops(1), desktop(0), stale(true), dirty(true),
       hover(-1), pressedDesk(-1), pressX(0), pressedLauncher(-1), dragging(false), pointerInside(false),
-      wantShown(true), quit(false), hideAt(0), announceAt(0), announced(0), flashing(false), wasFlashing(false),
+      wantShown(true), quit(false), hideAt(0), notifierX(0), announceAt(0), announced(0), flashing(false), wasFlashing(false),
       flashPhase(0), flashEnd(0), usedCounter(0), tipOpen(false), previewOpen(false),
       tipAt(0), tipHideAt(0), cardHover(-1), tipX(0), tipY(0), tipW(0), tipH(0), closeHover(false)
 {
@@ -104,7 +104,7 @@ Panel::Panel(const Options &options, char **argv)
         tray = new Tray(display, painter.screen);
         int size = std::min(std::max(opt.iconSize * 2 / 3, 16), height - 8);
         if (!tray->start(window, painter.visual, painter.depth, painter.colormap,
-                opt.background & 0xffffff, size))
+                opt.background & 0xffffff, size, opt.notifier))
         {
             delete tray;
             tray = NULL;
@@ -467,8 +467,99 @@ void Panel::leave()
         hideAt = nowMs() + HIDE_DELAY_MS;
 }
 
+void Panel::notifierClick(XButtonEvent &ev, int icon)
+{
+    Sni *sni = tray->notifier();
+    notifierX = ev.x;
+    hideTip();
+    if (ev.button == 1) sni->primary(icon, ev.x_root, ev.y_root);
+    else if (ev.button == 2) sni->secondary(icon, ev.x_root, ev.y_root);
+    else if (ev.button == 3) sni->context(icon, ev.x_root, ev.y_root);
+}
+
+/* what programs sent over D-Bus: icons coming and going, a menu to show */
+void Panel::pollNotifier()
+{
+    if (!tray || !tray->notifier()) return;
+    if (tray->notifierHandle())
+    {
+        layout();
+        dirty = true;
+    }
+    std::string key;
+    MenuNode root;
+    if (tray->notifier()->takeMenu(key, root))
+    {
+        notifierKey = key;
+        notifierTree = root;
+        notifierPath.clear();
+        showNotifierMenu();
+    }
+}
+
+void Panel::showNotifierMenu()
+{
+    menu.close();
+    hideTip();
+    if (!font.loaded()) return;
+
+    const MenuNode *node = &notifierTree;
+    for (size_t i = 0; i < notifierPath.size(); i++)
+        node = &node->children[notifierPath[i]];
+    if (!notifierPath.empty())
+    {
+        menu.add("<  Back", SNI_MENU + 999);
+        menu.separator();
+    }
+    for (size_t i = 0; i < node->children.size(); i++)
+    {
+        const MenuNode &c = node->children[i];
+        if (c.separator)
+        {
+            menu.separator();
+            continue;
+        }
+        std::string text = c.checkable ? (c.radio ? (c.checked ? "(o)  " : "( )  ")
+                                                  : (c.checked ? "[x]  " : "[  ]  ")) : "";
+        text += c.label;
+        if (c.submenu) text += "   >";
+        menu.add(text.c_str(), SNI_MENU + (c.enabled ? (int)i : 2000));
+    }
+    menu.show(panelX + notifierX, opt.top ? height + 6 : screenH - height - 6, opt.top, screenW);
+}
+
+void Panel::notifierChoose(int n)
+{
+    if (n == 999 && !notifierPath.empty())
+    {
+        notifierPath.pop_back();
+        showNotifierMenu();
+        return;
+    }
+    const MenuNode *node = &notifierTree;
+    for (size_t i = 0; i < notifierPath.size(); i++)
+        node = &node->children[notifierPath[i]];
+    if (n < 0 || n >= (int)node->children.size()) return;
+
+    const MenuNode &c = node->children[n];
+    if (c.submenu && !c.children.empty())
+    {
+        notifierPath.push_back(n);
+        showNotifierMenu();
+    }
+    else if (tray && tray->notifier())
+        tray->notifier()->chooseMenu(notifierKey, c.id);
+}
+
 void Panel::release(XButtonEvent &ev)
 {
+    int icon = tray && ev.y >= 0 && ev.y < height ? tray->notifierAt(ev.x) : -1;
+    if (icon >= 0 && ev.button <= 3)
+    {
+        notifierClick(ev, icon);
+        return;
+    }
+
     if (ev.button == 3)
     {
         if (!dragging)
@@ -574,6 +665,13 @@ void Panel::handle(XEvent &ev)
         break;
 
     case ButtonPress:
+        if ((ev.xbutton.button == 4 || ev.xbutton.button == 5) && tray && ev.xbutton.y >= 0
+                && ev.xbutton.y < height && tray->notifierAt(ev.xbutton.x) >= 0)
+        {
+            tray->notifier()->scroll(tray->notifierAt(ev.xbutton.x), ev.xbutton.button == 4 ? 120 : -120);
+            break;
+        }
+
         /* the wheel over the switcher steps through the desktops */
         if ((ev.xbutton.button == 4 || ev.xbutton.button == 5) && deskAt(ev.xbutton.x) >= 0)
             switchDesktop(desktop + (ev.xbutton.button == 4 ? -1 : 1));
@@ -627,6 +725,8 @@ void Panel::run()
             XNextEvent(display, &ev);
             handle(ev);
         }
+
+        pollNotifier();
 
         long long now = nowMs();
         if (hideAt && now >= hideAt)
@@ -710,10 +810,16 @@ void Panel::run()
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(ConnectionNumber(display), &fds);
+        int highest = ConnectionNumber(display), bus = tray ? tray->notifierSocket() : -1;
+        if (bus >= 0)
+        {
+            FD_SET(bus, &fds);
+            highest = std::max(highest, bus);
+        }
         struct timeval tv = { wait / 1000, (wait % 1000) * 1000 };
         /* with nothing to wake up for, sleep until something happens */
         bool idle = visible == target && !hideAt && !(opt.clock && wantShown) && !tipAt
                 && !tipHideAt && !flashing && !announceAt && !(tray && tray->wake());
-        select(ConnectionNumber(display) + 1, &fds, NULL, NULL, idle ? NULL : &tv);
+        select(highest + 1, &fds, NULL, NULL, idle ? NULL : &tv);
     }
 }

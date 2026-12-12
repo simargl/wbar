@@ -9,13 +9,13 @@ struct Options
     int iconSize, pad, spacing;
     int widthPercent;            /* of the screen, centered */
     unsigned long background;    /* 0xAARRGGBB */
-    bool top, centered, taskbar, clock, autohide, reload, tray, desktops, group;
+    bool top, centered, taskbar, clock, autohide, reload, tray, notifier, desktops, group;
     std::string font;            /* "path/size" without .ttf */
     std::string configDir;
 
     Options() : iconSize(34), pad(7), spacing(4), widthPercent(50),
         background(0xe6202020UL), top(false), centered(false), taskbar(false), clock(false),
-        autohide(false), reload(true), tray(false), desktops(false), group(true),
+        autohide(false), reload(true), tray(false), notifier(true), desktops(false), group(true),
         font("/usr/share/fonts/TTF/Inter/Inter-Medium/10") {}
 
     std::string settingsFile() const { return configDir + "/wbar.conf"; }

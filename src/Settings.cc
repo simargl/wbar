@@ -66,6 +66,7 @@ bool loadSettings(const std::string &file, Options &opt)
                 : key == "group_windows" ? &opt.group
                 : key == "desktops" ? &opt.desktops
                 : key == "tray" ? &opt.tray
+                : key == "notifier" ? &opt.notifier
                 : key == "clock" ? &opt.clock
                 : key == "autohide" ? &opt.autohide
                 : key == "reload_menu" ? &opt.reload : NULL;

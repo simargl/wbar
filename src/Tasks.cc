@@ -504,6 +504,11 @@ void Panel::openMenu(int index, int x)
 
 void Panel::choose(int action)
 {
+    if (action >= SNI_MENU)
+    {
+        notifierChoose(action - SNI_MENU);
+        return;
+    }
     Window w = menuItem.win;
 
     switch (action)

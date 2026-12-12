@@ -10,7 +10,10 @@
 #include "Menu.h"
 #include "Options.h"
 #include "Tray.h"
+#include "Sni.h"
 #include "Windows.h"
+
+#define SNI_MENU 1000 /* menu actions from a program: SNI_MENU + entry */
 
 class Panel
 {
@@ -87,6 +90,10 @@ private:
     int pressedLauncher;         /* its place before it was dragged */
     bool dragging, pointerInside, wantShown, quit;
     long long hideAt;
+    std::string notifierKey;       /* the program whose menu is open */
+    MenuNode notifierTree;
+    std::vector<int> notifierPath; /* the submenus entered */
+    int notifierX;                 /* where its icon was */
     long long announceAt; /* the tray tells programs again, in case they were not ready */
     int announced;
     Item menuItem;
@@ -120,6 +127,10 @@ private:
     void propertyChanged(XPropertyEvent &ev);
     void motion(XMotionEvent &ev);
     void release(XButtonEvent &ev);
+    void notifierClick(XButtonEvent &ev, int icon);
+    void pollNotifier();
+    void showNotifierMenu();
+    void notifierChoose(int n);
     void leave();
     void handleTip(XEvent &ev);
     void scheduleTip();

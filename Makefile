@@ -21,7 +21,7 @@ DEFS = -DPACKAGE_NAME='"wbar"' \
 
 # listed by name, so that files left over from an older version are ignored
 SRCS = $(addprefix src/, Main.cc Panel.cc Draw.cc Tasks.cc Menu.cc Tray.cc Canvas.cc \
-       Icons.cc Windows.cc Config.cc Settings.cc Apps.cc ClientPid.cc XUtil.cc Thumb.cc)
+       Icons.cc Windows.cc Config.cc Settings.cc Apps.cc ClientPid.cc XUtil.cc Thumb.cc DBus.cc Sni.cc)
 OBJS = $(SRCS:.cc=.o)
 DEPS = $(OBJS:.o=.d)
 

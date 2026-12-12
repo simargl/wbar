@@ -60,6 +60,7 @@ One `key = value` per line. `#` starts a comment. Unknown keys and bad values ar
 | `group_windows` | One button for all windows of an app | `yes` |
 | `desktops` | Desktop switcher, shown when there is more than one desktop | `no` |
 | `tray` | System tray | `no` |
+| `notifier` | StatusNotifier icons in the tray (see System tray); `no` leaves those programs to the XEmbed tray | `yes` |
 | `clock` | Clock at the right end | `no` |
 | `autohide` | Slide away until the pointer touches the screen edge; reserves no space | `no` |
 | `reload_menu` | "Reload panel" in the menu | `yes` |
@@ -115,7 +116,9 @@ The taskbar lists only the windows of the current desktop, plus windows set to s
 
 ### System tray
 
-The tray uses the X11 (XEmbed) system tray protocol. Apps that only offer a StatusNotifierItem or AppIndicator icon over D-Bus don't appear in it. The icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time. Right after start-up the panel announces the tray again a few times, so programs that started at about the same time find it. A new icon is also asked to paint itself again a few times in its first seconds, because some programs (transmission-gtk, for one) ignore the first request and would otherwise leave an empty space. With `WBAR_TRAY_DEBUG=1` in the environment, wbar prints what it finds when an icon docks and what it reads from it.
+The tray handles both kinds of icon programs use: the X11 (XEmbed) system tray protocol, and StatusNotifierItem, which Qt, KDE, Electron and libappindicator programs (transmission-gtk, for example) use over D-Bus. wbar talks to the session bus by itself, with no libdbus or other library needed. It becomes the "StatusNotifierWatcher" programs register with, or, if a desktop already runs one, joins it. Without a session bus only XEmbed icons work. XEmbed icons come first, then StatusNotifier ones. With `notifier = no` wbar stays out of D-Bus: libappindicator programs such as transmission-gtk then fall back to XEmbed and show their own GTK menu, at the price of the programs that only speak StatusNotifier.
+
+StatusNotifier icons are drawn by wbar. Left click activates the program, or opens its menu if it only has a menu. Middle click is its secondary action and the wheel scrolls (volume programs use this). Right click opens its menu, drawn in wbar's own style; submenus replace the menu with a Back entry. A program that offers no menu is asked to show its own. Icons given by name are looked up as png files in the program's own theme folder, then in your icon theme (from the GTK settings), hicolor and the other themes; a program that only has an svg icon, which wbar can't draw, gets a grey dot. XEmbed icons are drawn on the panel itself, so they share its background; this needs the X server's Composite and Damage extensions, which Xorg normally has. Old icons that can't draw transparency may show a faint dark edge. Only one tray can run at a time. Right after start-up the panel announces the tray again a few times, so programs that started at about the same time find it. A new icon is also asked to paint itself again a few times in its first seconds, because some programs (transmission-gtk, for one) ignore the first request and would otherwise leave an empty space. With `WBAR_TRAY_DEBUG=1` in the environment, wbar prints what it finds when an icon docks and what it reads from it.
 
 ### Pinned apps
 
@@ -147,7 +150,7 @@ The button under the pointer gets a faint rounded highlight, and its icon shrink
 - A window manager with EWMH support is needed.
 - The panel is horizontal only and covers one screen as a whole; multiple monitors are not handled.
 - Window managers that use viewports instead of separate desktops show a single desktop.
-- The tray handles XEmbed icons only.
+- StatusNotifier menus show text, check marks and submenus; icons inside menus are not shown. Tooltips of tray icons are not shown.
 
 ## Project layout
 
@@ -159,7 +162,9 @@ src/Panel.cc   panel window, layout, events
 src/Draw.cc    drawing the panel and tooltips
 src/Tasks.cc   taskbar, launching, pinning, menu actions
 src/Menu.cc    popup menu
-src/Tray.cc    system tray
+src/Tray.cc    system tray (XEmbed)
+src/Sni.cc     StatusNotifier tray and menus
+src/DBus.cc    a small D-Bus client
 src/Windows.cc what is known about each window
 src/Apps.cc    desktop files and processes
 src/Config.cc  config folder and launchers file

@@ -7,6 +7,7 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/Xcomposite.h>
 #include "Tray.h"
+#include "Sni.h"
 #include "XUtil.h"
 
 #define GAP 4
@@ -17,17 +18,18 @@
 
 Tray::Tray(Display *d, int s)
     : display(d), screen(s), size(0), panel(None), visual(NULL), colormap(None), depth(0),
-      damageEvent(0), color(0), x(0), y(0), height(0)
+      damageEvent(0), color(0), x(0), y(0), height(0), sni(NULL)
 {
 }
 
 Tray::~Tray()
 {
+    delete sni;
     release();
 }
 
 bool Tray::start(Window owner, Visual *panelVisual, int panelDepth,
-        Colormap panelColormap, unsigned long panelColor, int iconSize)
+        Colormap panelColormap, unsigned long panelColor, int iconSize, bool notifier)
 {
     char name[32];
     snprintf(name, sizeof(name), "_NET_SYSTEM_TRAY_S%d", screen);
@@ -69,7 +71,45 @@ bool Tray::start(Window owner, Visual *panelVisual, int panelDepth,
         return false;
 
     announce();
+
+    if (!notifier) return true;
+    sni = new Sni;
+    if (sni->start())
+        sni->setSize(size);
+    else
+    {
+        delete sni;
+        sni = NULL;
+    }
     return true;
+}
+
+int Tray::embedded() const
+{
+    int shown = 0;
+    for (size_t i = 0; i < icons.size(); i++)
+        shown += icons[i].mapped;
+    return shown;
+}
+
+int Tray::notifierSocket() const
+{
+    return sni && sni->active() ? sni->socket() : -1;
+}
+
+bool Tray::notifierHandle()
+{
+    if (!sni) return false;
+    return sni->handle();
+}
+
+int Tray::notifierAt(int px) const
+{
+    if (!sni) return -1;
+    int first = x + MARGIN + embedded() * (size + GAP);
+    if (px < first) return -1;
+    int k = (px - first) / (size + GAP);
+    return k < sni->count() && (px - first) % (size + GAP) < size ? k : -1;
 }
 
 /* programs waiting for a tray listen for this */
@@ -293,6 +333,12 @@ void Tray::paint(Canvas &canvas)
             }
         at += size + GAP;
     }
+
+    for (int k = 0; sni && k < sni->count(); k++, at += size + GAP)
+    {
+        const Bitmap &b = sni->icon(k);
+        canvas.image(b, at + (size - b.w) / 2, top + (size - b.h) / 2, b.w, b.h, 255);
+    }
 }
 
 long long Tray::wake() const
@@ -343,9 +389,7 @@ bool Tray::tick(long long now)
 
 int Tray::width() const
 {
-    int shown = 0;
-    for (size_t i = 0; i < icons.size(); i++)
-        shown += icons[i].mapped;
+    int shown = embedded() + (sni ? sni->count() : 0);
     return shown ? shown * (size + GAP) - GAP + 2 * MARGIN : 0;
 }
 
